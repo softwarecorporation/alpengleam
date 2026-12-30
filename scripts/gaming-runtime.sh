@@ -1,9 +1,14 @@
 #!/bin/sh
 # Run inside the same Alpine release as the Alpenglow hardware desktop.
 set -eu
-owner=$(stat -c '%u:%g' /out)
-trap 'chown -R "$owner" /out/usr/share/gamescope /out/usr/share/vulkan' EXIT
-apk add --no-cache gamescope xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast vulkan-tools >/dev/null
+apk add --no-cache cpio zstd gamescope xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast vulkan-tools >/dev/null
+# Diskless boots have no state mount to replace the builder's file owners.
+cp -a /base /out
+chown -hR 0:0 /out
+chown -hR 770:770 /out/var/cache/alpenglow /out/var/lib/alpenglow/browser \
+    /out/var/lib/alpenglow/files /out/var/lib/alpenglow/system
+chmod 700 /out/var/lib/alpenglow/browser
+install -m 755 /launcher /out/usr/bin/alpengleam
 loader=/lib/ld-musl-x86_64.so.1
 mkdir -p /out/usr/share/vulkan/icd.d /out/usr/share/vulkan/implicit_layer.d
 cp -R /usr/share/gamescope /out/usr/share/
@@ -24,3 +29,9 @@ done < /tmp/libs
 for file do chroot /out "$loader" --list "$file" >/dev/null; done
 chroot /out /usr/bin/gamescope --help > /tmp/help 2>&1 || { cat /tmp/help >&2; exit 1; }
 grep -q 'wayland => use Wayland backend' /tmp/help
+
+ALPENGLOW_EDITION=desktop sh /src/scripts/check-release-rootfs.sh /out
+# shellcheck disable=SC1091
+. /src/scripts/lib/initramfs-codec-identity.sh
+initramfs_pack /out /build/initramfs.cpio.zst
+chown "$(stat -c '%u:%g' /build)" /build/initramfs.cpio.zst

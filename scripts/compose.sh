@@ -9,13 +9,9 @@ test -x "$native/rootfs/usr/bin/alpenglowed"
 test -f "$native/rootfs/usr/lib/libvulkan_intel.so"
 test -s "$native/vmlinuz"
 mkdir -p "$here/build"
-stage=$(mktemp -d "$here/build/.root.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
-cp -a "$native/rootfs/." "$stage/"
-install -m 755 "$here/bin/alpengleam" "$stage/usr/bin/alpengleam"
-docker run --rm -i --platform linux/amd64 -v "$stage:/out" alpine:3.24 sh -eu < "$here/scripts/gaming-runtime.sh"
-ALPENGLOW_EDITION=desktop sh "$base/scripts/check-release-rootfs.sh" "$stage"
-# shellcheck disable=SC1091
-. "$base/scripts/lib/initramfs-codec-identity.sh"
-initramfs_pack "$stage" "$here/build/initramfs.cpio.zst"
+docker run --rm -i --platform linux/amd64 \
+    -v "$native/rootfs:/base:ro" -v "$here/bin/alpengleam:/launcher:ro" \
+    -v "$base/scripts:/src/scripts:ro" -v "$base/editions.toml:/src/editions.toml:ro" \
+    -v "$base/system/backends/appliance:/src/system/backends/appliance:ro" \
+    -v "$here/build:/build" alpine:3.24 sh -eu < "$here/scripts/gaming-runtime.sh"
 cp "$native/vmlinuz" "$here/build/vmlinuz"

@@ -41,6 +41,17 @@ jobs:
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
           ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 sh ../alpenglow/scripts/boot-native.sh
           sh scripts/compose.sh ../alpenglow
+      - name: Check desktop access without a state disk
+        run: |
+          zstd -dc build/initramfs.cpio.zst | docker run --rm -i --network none -w /rootfs alpine:3.24 sh -eu -c '
+            cpio -id
+            test "$(stat -c %u:%g etc/shadow)" = 0:0
+            chroot . /bin/busybox su -s /bin/sh alpenglow -c "
+              set -e
+              touch /var/cache/alpenglow/shader-test /var/lib/alpenglow/system/settings-test
+              test ! -w /var/lib/alpenglow/oil
+            "
+          '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: alpengleam-x86_64
