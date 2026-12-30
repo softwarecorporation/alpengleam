@@ -1,0 +1,76 @@
+#!/bin/sh
+
+usage() {
+    echo 'Usage: alpengleam [--check] [--native PROGRAM [ARG ...]]'
+}
+
+check=no
+case ${1-} in
+    --help|-h) usage; exit 0 ;;
+    --check) check=yes; shift ;;
+esac
+
+steam=com.valvesoftware.Steam
+case $# in
+    0) mode=steam ;;
+    *)
+        if [ "$1" != --native ] || [ -z "${2-}" ]; then
+            usage >&2
+            exit 2
+        fi
+        mode=native
+        shift ;;
+esac
+
+case $(id -u) in
+    0|''|*[!0-9]*) echo 'alpengleam: run as a regular desktop user, not root.' >&2; exit 1 ;;
+esac
+
+failed=no
+problem() {
+    echo "alpengleam: $1" >&2
+    failed=yes
+}
+
+socket=
+case ${WAYLAND_DISPLAY-} in
+    '') problem 'Start from a Wayland desktop with WAYLAND_DISPLAY set.' ;;
+    /*) socket=$WAYLAND_DISPLAY ;;
+    *)
+        case ${XDG_RUNTIME_DIR-} in
+            /*) socket=$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY ;;
+            *) problem 'Set XDG_RUNTIME_DIR to your desktop runtime directory.' ;;
+        esac ;;
+esac
+if [ -n "$socket" ] && { [ ! -S "$socket" ] || [ ! -w "$socket" ]; }; then
+    problem "Check WAYLAND_DISPLAY and access to the Wayland socket: $socket"
+fi
+
+gpu=no
+for node in /dev/dri/renderD*; do
+    if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
+        gpu=yes
+        break
+    fi
+done
+[ "$gpu" = yes ] || problem 'Check GPU drivers and read/write access to /dev/dri/renderD*.'
+command -v gamescope >/dev/null 2>&1 || problem 'Provide gamescope on PATH with the Wayland backend.'
+
+if [ "$mode" = native ]; then
+    command -v "$1" >/dev/null 2>&1 || problem "Native program not found: $1"
+elif ! command -v flatpak >/dev/null 2>&1; then
+    problem 'Provide flatpak on PATH or use --native PROGRAM.'
+elif ! runtime=$(flatpak info --show-runtime "$steam" 2>/dev/null) || [ -z "$runtime" ]; then
+    problem "Check that $steam is installed for this user or use --native PROGRAM."
+elif ! flatpak info --runtime "$runtime" >/dev/null 2>&1; then
+    problem "Check that the Steam Flatpak runtime is installed: $runtime"
+else
+    set -- flatpak run "$steam" -gamepadui
+fi
+
+[ "$failed" = no ] || exit 1
+if [ "$check" = yes ]; then
+    echo "alpengleam: $mode prerequisites found."
+    exit 0
+fi
+exec gamescope --backend wayland --fullscreen -- "$@"

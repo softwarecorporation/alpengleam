@@ -1,0 +1,18 @@
+{
+  "ublue-os/bazzite": {
+    "sha": "a2658d3d6eac5a6ae3845de0af827b617ee240fd"
+  },
+  "CachyOS/PKGBUILDs": {
+    "sha": "683fa76da0fb6bebd018983b1bc7ad1336cf08f0"
+  },
+  "CachyOS/linux-cachyos": {
+    "sha": "b98f8d1bdaaa2bcac228b7693ae7a4b985dfb709"
+  },
+  "CachyOS/proton-cachyos": {
+    "sha": "5aff08ddfe4acbe85e1be58e5d2cc42d3f4d0944"
+  },
+  "softwarecorporation/alpenglow": {
+    "sha": "6585475bc6e9f1d8608763ce9b33598d720b8ace",
+    "tag": "v0.1.953"
+  }
+}
