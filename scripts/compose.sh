@@ -14,6 +14,7 @@ trap 'rm -rf "$stage"' EXIT
 cp -a "$native/rootfs/." "$stage/"
 install -m 755 "$here/bin/alpengleam" "$stage/usr/bin/alpengleam"
 docker run --rm -i --platform linux/amd64 -v "$stage:/out" alpine:3.24 sh -eu < "$here/scripts/gaming-runtime.sh"
+ALPENGLOW_EDITION=desktop sh "$base/scripts/check-release-rootfs.sh" "$stage"
 # shellcheck disable=SC1091
 . "$base/scripts/lib/initramfs-codec-identity.sh"
 initramfs_pack "$stage" "$here/build/initramfs.cpio.zst"

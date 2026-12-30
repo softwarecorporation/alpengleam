@@ -4,7 +4,7 @@ An experimental x86_64 gaming build of [Alpenglow](https://github.com/softwareco
 
 ## Build a kernel and initramfs
 
-Use a fresh Linux build directory with Alpenglow's desktop build dependencies, Docker, Python 3, cpio and zstd. From this repository, with neither sibling checkout present:
+Use a fresh x86_64 Linux build directory with Docker, Git, Zig 0.16.0, Python 3, cpio and zstd. From this repository, with neither sibling checkout present:
 
 ```sh
 git clone https://github.com/softwarecorporation/alpenglow ../alpenglow
@@ -14,7 +14,21 @@ ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 
 sh scripts/compose.sh ../alpenglow
 ```
 
-Boot `build/vmlinuz` with `build/initramfs.cpio.zst` using Alpenglow's diskless boot settings. The default kernel targets QEMU's virtio GPU. For physical hardware, you also need a kernel with the right GPU driver and firmware. There is no Alpengleam installer. The Alpenglow revision is pinned. The sibling compositor and Alpine 3.24 packages follow their current versions.
+The build checks the final filesystem against Alpenglow's desktop requirements, including the ban on glibc. The Alpenglow revision is pinned. The sibling compositor and Alpine 3.24 packages follow their current versions.
+
+## Boot in QEMU
+
+Use your local build or extract the `alpengleam-x86_64` artifact from a trusted [test build](https://github.com/softwarecorporation/alpengleam/actions/workflows/build.yml) into `build/`. GitHub keeps these artifacts for one day.
+
+```sh
+qemu-system-x86_64 -machine q35 -cpu max -m 4096 -smp 2 -nodefaults \
+  -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-tablet-pci \
+  -nic none -serial stdio -monitor none -no-reboot \
+  -kernel build/vmlinuz -initrd build/initramfs.cpio.zst \
+  -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet'
+```
+
+The desktop opens in the QEMU window. The serial console stays in your terminal. This VM has no network or persistent disk. For physical hardware, you need a kernel with the right GPU driver and firmware. There is no Alpengleam installer.
 
 ## Start a session
 
