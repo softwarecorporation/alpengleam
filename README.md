@@ -1,6 +1,6 @@
 # Alpengleam
 
-An experimental x86_64 gaming build of [Alpenglow](https://github.com/softwarecorporation/alpenglow). It keeps the musl desktop and adds Gamescope, Xwayland and Radeon Vulkan support to a copy of the hardware root filesystem. Alpenglow Fast and the original desktop stay unchanged.
+An experimental x86_64 gaming build of [Alpenglow](https://github.com/softwarecorporation/alpenglow). It adds Gamescope, Xwayland, the Radeon Vulkan driver and Mesa's Lavapipe software renderer to a copy of the musl desktop. Alpenglow Fast and the original desktop stay unchanged.
 
 ## Build a kernel and initramfs
 
@@ -14,13 +14,13 @@ ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 
 sh scripts/compose.sh ../alpenglow
 ```
 
-Boot `build/vmlinuz` with `build/initramfs.cpio.zst` using Alpenglow's diskless boot settings. These are developer artifacts. There is no Alpengleam installer or hardware support guarantee. The Alpenglow revision is pinned; the sibling compositor and Alpine 3.24 packages follow their current versions.
+Boot `build/vmlinuz` with `build/initramfs.cpio.zst` using Alpenglow's diskless boot settings. The default kernel targets QEMU's virtio GPU. For physical hardware, you also need a kernel with the right GPU driver and firmware. There is no Alpengleam installer. The Alpenglow revision is pinned. The sibling compositor and Alpine 3.24 packages follow their current versions.
 
 ## Start a session
 
-From a regular user's Wayland session with access to a GPU render node, run `alpengleam --check --native PROGRAM` and then `alpengleam --native PROGRAM` with an installed musl-compatible game. The check verifies prerequisites, not Vulkan rendering.
+From a regular user's Wayland session, run `alpengleam --check --native PROGRAM` and then `alpengleam --native PROGRAM` with an installed musl-compatible game. The launcher uses Gamescope when it finds an accessible render node and a Vulkan driver that reports `VK_EXT_physical_device_drm`. Otherwise, it starts the program directly. That path needs a Wayland-native app. Lavapipe lets the desktop run in a VM without GPU acceleration.
 
-For Steam, provision Flatpak, `com.valvesoftware.Steam` and its runtime separately, then run `alpengleam --check` and `alpengleam`. The launcher requests gamepad mode. Neither Flatpak nor Steam, Proton or a glibc runtime ships in this build. Steam and physical GPU play are unverified.
+Steam mode requires Gamescope and a compatible GPU. Install Flatpak, `com.valvesoftware.Steam` and its runtime separately, then run `alpengleam --check` and `alpengleam`. The launcher requests gamepad mode. This build includes no Flatpak, Steam, Proton or glibc runtime. The check does not render a frame. Steam and physical GPU play are unverified.
 
 ## Review upstream changes
 

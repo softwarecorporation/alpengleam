@@ -39,6 +39,13 @@ grep -F GPU "$tmp/log"
 grep -F gamescope "$tmp/log"
 grep -F flatpak "$tmp/log"
 ln -s /dev/null "$tmp/renderD128"
+ln -s "$(command -v grep)" "$tmp/bin/grep"
+cat > "$tmp/bin/vulkaninfo" <<'SH'
+#!/bin/sh
+echo 'deviceName = llvmpipe'
+if [ -f "$XDG_RUNTIME_DIR/drm" ]; then echo 'VK_EXT_physical_device_drm : extension revision 1'; fi
+SH
+chmod +x "$tmp/bin/vulkaninfo"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/$WAYLAND_DISPLAY"
 cat > "$tmp/bin/gamescope" <<'SH'
 #!/bin/sh
@@ -57,9 +64,15 @@ reject flatpak
 reject 'Native program' --native missing
 session --check --native 'test app'
 test ! -e "$tmp/launched"
+test ! -e "$tmp/args"
 set -- 'a b' '' '*' "\$(exit 42)" '--check' 'two
 lines'
 printf '%s\000' "$@" > "$tmp/expected"
+session --native 'test app' "$@"
+cmp "$tmp/expected" "$tmp/args"
+test ! -e "$tmp/launched" || { echo 'Gamescope launched on a software-only GPU' >&2; exit 1; }
+rm "$tmp/args"
+touch "$tmp/drm"
 session --native 'test app' "$@"
 cmp "$tmp/expected" "$tmp/args"
 rm "$tmp/launched"
@@ -80,6 +93,10 @@ reject com.valvesoftware.Steam --check
 touch "$tmp/app"
 reject org.freedesktop.Platform
 touch "$tmp/runtime"
+rm "$tmp/drm"
+reject 'Vulkan' --check
+reject 'Vulkan'
+touch "$tmp/drm"
 session --check
 test ! -e "$tmp/launched"
 test ! -e "$tmp/steam"

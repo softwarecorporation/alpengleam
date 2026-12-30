@@ -3,15 +3,16 @@
 set -eu
 owner=$(stat -c '%u:%g' /out)
 trap 'chown -R "$owner" /out/usr/share/gamescope /out/usr/share/vulkan' EXIT
-apk add --no-cache gamescope xwayland xkbcomp mesa-vulkan-ati >/dev/null
+apk add --no-cache gamescope xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast vulkan-tools >/dev/null
 loader=/lib/ld-musl-x86_64.so.1
 mkdir -p /out/usr/share/vulkan/icd.d /out/usr/share/vulkan/implicit_layer.d
 cp -R /usr/share/gamescope /out/usr/share/
-cp /usr/share/vulkan/icd.d/radeon*.json /out/usr/share/vulkan/icd.d/
+cp /usr/share/vulkan/icd.d/radeon*.json /usr/share/vulkan/icd.d/lvp*.json /out/usr/share/vulkan/icd.d/
 cp /usr/share/vulkan/implicit_layer.d/*gamescope*.json /out/usr/share/vulkan/implicit_layer.d/
 # Alpine's SDL2 compatibility library loads SDL3 at runtime.
 set -- /usr/bin/gamescope* /usr/bin/Xwayland /usr/bin/xkbcomp /usr/lib/libSDL3.so.0 \
-    /usr/lib/libVkLayer_FROG_gamescope*.so /usr/lib/libvulkan_radeon.so
+    /usr/lib/libVkLayer_FROG_gamescope*.so /usr/lib/libvulkan_radeon.so \
+    /usr/bin/vulkaninfo /usr/lib/libvulkan_lvp.so
 for file do
     cp -L "$file" "/out$file"
     "$loader" --list "$file"

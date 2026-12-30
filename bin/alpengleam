@@ -46,15 +46,20 @@ if [ -n "$socket" ] && { [ ! -S "$socket" ] || [ ! -w "$socket" ]; }; then
     problem "Check WAYLAND_DISPLAY and access to the Wayland socket: $socket"
 fi
 
+# A 2D virtio GPU exposes a render node even when only Lavapipe works.
 gpu=no
 for node in /dev/dri/renderD*; do
     if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
-        gpu=yes
+        if vulkaninfo --text 2>/dev/null | grep -qw VK_EXT_physical_device_drm; then
+            gpu=yes
+        fi
         break
     fi
 done
-[ "$gpu" = yes ] || problem 'Check GPU drivers and read/write access to /dev/dri/renderD*.'
-command -v gamescope >/dev/null 2>&1 || problem 'Provide gamescope on PATH with the Wayland backend.'
+if [ "$mode" = steam ] || [ "$gpu" = yes ]; then
+    [ "$gpu" = yes ] || problem 'Steam needs a GPU with Vulkan DRM support and access to /dev/dri/renderD*.'
+    command -v gamescope >/dev/null 2>&1 || problem 'Provide gamescope on PATH with the Wayland backend.'
+fi
 
 if [ "$mode" = native ]; then
     command -v "$1" >/dev/null 2>&1 || problem "Native program not found: $1"
@@ -69,8 +74,13 @@ else
 fi
 
 [ "$failed" = no ] || exit 1
+if [ "$gpu" = yes ]; then
+    set -- gamescope --backend wayland --fullscreen -- "$@"
+else
+    echo 'alpengleam: No Vulkan DRM device for Gamescope. Using Wayland directly.' >&2
+fi
 if [ "$check" = yes ]; then
     echo "alpengleam: $mode prerequisites found."
     exit 0
 fi
-exec gamescope --backend wayland --fullscreen -- "$@"
+exec "$@"
