@@ -31,6 +31,10 @@ install -m 755 /gleam/bin/session-start /out/usr/local/bin/alpenglow-session-sta
 install -D -m 644 /gleam/bin/desktop.sh /out/etc/alpengleam/desktop.sh
 install -D -m 644 /tmp/cage/LICENSE /out/usr/share/licenses/cage/LICENSE
 install -D -m 644 /usr/share/terminfo/f/foot /out/usr/share/terminfo/f/foot
+# Foot uses xkbcommon's C.UTF-8 Compose table for dead keys under Wayland.
+for file in locale.alias compose.dir en_US.UTF-8/Compose; do
+    install -D -m 644 "/usr/share/X11/locale/$file" "/out/usr/share/X11/locale/$file"
+done
 cp /usr/share/dbus-1/session.conf /out/usr/share/dbus-1/
 cp /etc/dbus-1/session.conf /out/etc/dbus-1/
 echo 'depends-on = dbus' >> /out/etc/dinit.d/greetd

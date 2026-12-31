@@ -78,6 +78,8 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
                     "keyboard input in switched shell")
+    console.command("test -s /tmp/fixture.log && ! grep -qi 'failed to instantiate compose table' /tmp/fixture.log",
+                    "dead key support in switched shell")
     desktop["screendump"](work)
     shutil.copyfile(work / "screen.ppm", screens / "switched.ppm")
     print("PASS: signed Flatpak requested Desktop and the new shell accepted input as UID 770", flush=True)
