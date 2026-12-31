@@ -12,6 +12,14 @@ gpg --batch --export "$key" > test.gpg
 
 # build-export checks for files/ even when exporting usr/ as a runtime.
 mkdir -p runtime/files runtime/usr/bin runtime/usr/lib app/files/bin app/export
+# Exercise Steam's 32-bit execution path without adding an i386 loader to the host.
+keys=/usr/share/apk/keys/x86
+apk fetch --no-cache --arch x86 --keys-dir "$keys" busybox-static
+apk extract --keys-dir "$keys" --destination app/files busybox-static-*.apk
+readelf -h -l -d app/files/bin/busybox.static > elf32
+grep -q 'Class:.*ELF32' elf32
+grep -q 'Machine:.*Intel 80386' elf32
+if grep -Eq 'INTERP|NEEDED' elf32; then exit 1; fi
 cp -L /bin/busybox /usr/bin/dbus-send /usr/bin/xkbcomp runtime/usr/bin/
 ln -s busybox runtime/usr/bin/sh
 loader=/lib/ld-musl-x86_64.so.1
@@ -36,6 +44,7 @@ sdk=org.alpengleam.Platform/x86_64/1
 command=switch
 
 [Context]
+features=multiarch;
 devices=all;
 sockets=x11;
 EOF
@@ -46,6 +55,8 @@ cat > app/files/bin/switch <<'EOF'
 set -eu
 test -f /.flatpak-info
 test "$(busybox id -u)" = 770
+test "$(/app/bin/busybox.static id -u)" = 770
+echo 'Sandboxed i386 execution passed'
 test ! -w /opt/alpengleam/steamos-session-select
 for event in /dev/input/event*; do
     test -c "$event" && test ! -r "$event" && test ! -w "$event" || exit 1

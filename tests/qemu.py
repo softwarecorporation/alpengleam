@@ -102,6 +102,8 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     console.command("for i in $(/bin/busybox seq 1 30); do "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
+    console.command("grep -Fxq 'Sandboxed i386 execution passed' /tmp/fixture.log", "32-bit client in Flatpak")
+    print("PASS: a static 32-bit x86 client ran inside Flatpak as UID 770", flush=True)
     console.command("grep -Fxq 'NTSYNC and virtual gamepad passed' /tmp/fixture.log", "game devices in Flatpak")
     print("PASS: sandboxed user exercised NTSYNC and gamepad press/release without keyboard access", flush=True)
     console.command("grep -Fxq 'Sandboxed X11 keymap passed' /tmp/fixture.log", "X11 inside Flatpak")
