@@ -152,13 +152,20 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
                     "test $frames -gt $((start + 30))", "continued rendering after Space")
     print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
     console.command("readlink /sys/class/net/eth0/device/driver | grep -q '/e1000e$' && "
-                    "/bin/busybox ifconfig eth0 | grep -Fq 10.0.2.15 && "
-                    "/bin/busybox route -n | grep -Eq '^0.0.0.0 +10.0.2.2 ' && "
-                    "grep -q '^nameserver ' /etc/resolv.conf", "isolated wired DHCP and resolver")
-    print("PASS: emulated Intel Ethernet received a lease and a default route", flush=True)
+                    "grep -qx 2 /proc/sys/net/ipv4/conf/all/rp_filter && "
+                    "/bin/busybox ifconfig eth0 | grep -Fq 'inet addr:10.0.2.15 ' && "
+                    "/bin/busybox route -n | grep -Eq '^0[.]0[.]0[.]0 +10[.]0[.]2[.]2 ' && "
+                    "! /bin/busybox route -n | grep -qw 32760 && "
+                    "grep -Fxq 'nameserver 10.0.2.3' /etc/resolv.conf", "isolated wired DHCP and resolver")
+    print("PASS: emulated Intel Ethernet acquired an address, gateway and DNS with filtering enabled", flush=True)
 
 
 def main():
+    # Restricted SLIRP omits the router and DNS options. Isolate the whole test
+    # in an empty network namespace so the guest can receive a complete lease.
+    links = json.loads(subprocess.check_output(["ip", "-j", "link", "show"]))
+    if [link["ifname"] for link in links] != ["lo"] or "UP" in links[0]["flags"]:
+        raise SystemExit("Run the QEMU test in a fresh unshare --net namespace")
     scripts = Path(sys.argv[1]) / "scripts"
     acceptance = runpy.run_path(str(scripts / "test-release-image-acceptance.py"))
     desktop = runpy.run_path(str(scripts / "test-release-desktop-boot.py"))
@@ -196,7 +203,7 @@ def main():
                 boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso"),
                         "-drive", f"file={state},if=virtio,format=raw,snapshot=on"]
             # SLIRP serves DHCP locally. Forbid guest access to the host and the Internet.
-            boot += ["-nic", "user,model=e1000e,restrict=on" if media == "direct" else "none"]
+            boot += ["-nic", "user,model=e1000e" if media == "direct" else "none"]
             print(f"Booting {media}", flush=True)
             proc = subprocess.Popen(args + machine + boot, cwd=work)
             try:

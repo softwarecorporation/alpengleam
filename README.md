@@ -53,7 +53,7 @@ The launcher checks the installation, runtime, session bus, and GPU before start
 
 ## Build and test locally
 
-Use x86_64 Linux with Docker, Git, Zig 0.16.0, Python 3, cpio, LZ4, Zstd, a C compiler, Make, curl, xorriso, QEMU, and OVMF. Start in this repository with neither sibling checkout present.
+Use x86_64 Linux with Docker, Git, Zig 0.16.0, Python 3, cpio, LZ4, Zstd, a C compiler, Make, curl, xorriso, QEMU, OVMF, iproute2 and util-linux. Start in this repository with neither sibling checkout present.
 
 ```sh
 git clone https://github.com/softwarecorporation/alpenglow ../alpenglow
@@ -64,8 +64,10 @@ WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
 sh scripts/live-iso.sh
 docker run --rm -v "$PWD/tests:/tests:ro" alpine:3.24 sh /tests/qemu-fixtures.sh > build/test.tar
 curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporation/alpenglow/releases/download/v0.1.960/alpenglow-v0.1.960-potato-x86_64.img.zst
-python3 -B tests/qemu.py ../alpenglow
+sudo unshare --net -- runuser -u "$(id -un)" -- python3 -B tests/qemu.py ../alpenglow
 ```
+
+The last command creates an empty network namespace, then runs QEMU as your regular user. The virtual Ethernet adapter can receive a DHCP lease from QEMU without reaching the host network or the internet.
 
 The QEMU test boots the ISO at 1280×720 under BIOS and 1280×800 under UEFI. It checks the display size, types into each shell and verifies that neither boot mounts the attached state disk.
 
