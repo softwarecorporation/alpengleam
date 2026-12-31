@@ -121,11 +121,21 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
                     "grep -q 'wl_keyboard.*enter' /tmp/wayland.log", "game keyboard focus", 100)
     console.command("grep -q 'set_fullscreen' /tmp/wayland.log", "game fullscreen request")
     console.command("grep -q 'create_buffer.* 1280, 720,' /tmp/wayland.log", "1280×720 game buffer")
-    for key in "\n\n\n\n ":
+    # Level loading can stall event dispatch for several seconds under TCG.
+    # Wait for each key release, then require new frames after launching the ball.
+    for index, key in enumerate("\n\n\n\n ", 1):
         time.sleep(3)
         type_keys(work, key, reply)
-    console.command("sleep 2; grep -q 'wl_keyboard.*key(.* 57, 1)' /tmp/wayland.log", "Space key in game")
-    console.command("test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30", "game frames")
+        code, count = (28, index) if key == "\n" else (57, 1)
+        received = f"test $(grep -c 'wl_keyboard.*key(.* {code}, 0)' /tmp/wayland.log) -ge {count}"
+        console.command(f"for i in $(/bin/busybox seq 1 45); do {received} && break; sleep 1; done; {received}",
+                        f"game key {code} release {count}")
+    console.command("grep -q 'wl_keyboard.*key(.* 57, 1)' /tmp/wayland.log", "Space key in game")
+    console.command("start=$(grep -c 'wl_surface.*attach' /tmp/wayland.log); "
+                    "for i in $(/bin/busybox seq 1 60); do "
+                    "frames=$(grep -c 'wl_surface.*attach' /tmp/wayland.log); "
+                    "test $frames -gt $((start + 30)) && break; sleep 1; done; "
+                    "test $frames -gt $((start + 30))", "continued rendering after Space")
     print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
 
 
