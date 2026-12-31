@@ -1,40 +1,74 @@
 # Alpengleam
 
-An experimental x86_64 gaming build of [Alpenglow](https://github.com/softwarecorporation/alpenglow). It adds Gamescope, Xwayland, the Radeon Vulkan driver and Mesa's Lavapipe software renderer to a copy of the musl desktop. Alpenglow Fast and the original desktop stay unchanged.
+Alpengleam is an experimental x86_64 gaming build of [Alpenglow](https://github.com/softwarecorporation/alpenglow). It has two sessions:
 
-## Build a kernel and initramfs
+- Steam opens the SteamOS-style gamepad interface in Gamescope. **Switch to Desktop** opens a fullscreen shell. If you started Steam from that shell, you return to the same prompt.
+- Desktop opens a fullscreen `foot` terminal as the regular `alpenglow` user. There is no desktop launcher or window switcher.
 
-Use a fresh x86_64 Linux build directory with Docker, Git, Zig 0.16.0, Python 3, cpio and zstd. From this repository, with neither sibling checkout present:
+The host uses musl. The release includes Flatpak, but you install Steam and its runtime separately. On first boot or without a compatible GPU, you get Desktop.
+
+![Alpengleam Desktop shell in QEMU](docs/screenshots/desktop.png)
+
+![LBreakoutHD level 1 filling the 1280 by 720 QEMU display](docs/screenshots/fullscreen.png)
+
+Both captures are from QEMU. The fullscreen test used [LBreakoutHD](https://lgames.sourceforge.io/LBreakoutHD/) 1.2.2 on a disposable copy with software rendering. The game is not bundled. This test covers Wayland fullscreen and keyboard input. It does not test the Steam client or physical GPU acceleration.
+
+## Boot in QEMU
+
+Download `alpengleam-x86_64.iso` and `SHA256SUMS` from the same [release](https://github.com/softwarecorporation/alpengleam/releases). In the download directory, verify the ISO and boot it with QEMU:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS
+qemu-system-x86_64 -machine q35 -cpu max -m 4096 -smp 4 -nodefaults \
+  -device virtio-gpu-pci,xres=1280,yres=720 -device virtio-keyboard-pci -device virtio-tablet-pci \
+  -nic none -serial stdio -monitor none -no-reboot \
+  -boot d -cdrom alpengleam-x86_64.iso
+```
+
+Type in the QEMU window. The host terminal shows the separate serial login. This VM has no network, persistent disk, or Vulkan DRM device. Closing QEMU discards its files. Alpengleam does not include an installer.
+
+To skip the boot menu, download and verify `vmlinuz` and `initramfs.cpio.lz4` instead of the ISO. Replace the last line of the QEMU command with:
+
+```sh
+  -kernel vmlinuz -initrd initramfs.cpio.lz4 \
+  -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet'
+```
+
+To keep files between boots, attach a dedicated Alpenglow state disk with a bcachefs volume labeled `alpenglow-state`. Replace `alpenglow.live=1` with `alpenglow.state=LABEL=alpenglow-state`. The live flag skips the state disk even when you attach one. Use a separate disk for testing because the guest writes to it.
+
+## Set up Steam
+
+Use a machine with networking, persistent storage, GPU firmware, and a Vulkan driver that exposes `VK_EXT_physical_device_drm`. Supply firmware for your own board. In the Desktop shell, run:
+
+```sh
+flatpak --user remote-add --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak --user install flathub com.valvesoftware.Steam
+alpengleam --check steam
+alpengleam steam
+```
+
+The launcher checks the installation, runtime, session bus, and GPU before starting Steam. If the game session fails at boot, Alpengleam opens Desktop. Run `alpengleam steam` there to see the error. To force Desktop at boot, append `alpengleam.session=desktop` to the kernel command line.
+
+## Build and test locally
+
+Use x86_64 Linux with Docker, Git, Zig 0.16.0, Python 3, cpio, LZ4, Zstd, a C compiler, Make, curl, xorriso, QEMU, and OVMF. Start in this repository with neither sibling checkout present.
 
 ```sh
 git clone https://github.com/softwarecorporation/alpenglow ../alpenglow
 git -C ../alpenglow checkout --detach "$(python3 -c 'import json; print(json.load(open("upstream.json"))["softwarecorporation/alpenglow"]["sha"])')"
 git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
 ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 sh ../alpenglow/scripts/boot-native.sh
-sh scripts/compose.sh ../alpenglow
+WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
+sh scripts/live-iso.sh
+docker run --rm -i alpine:3.24 sh -s < tests/qemu-fixtures.sh > build/test.tar
+python3 -B tests/qemu.py ../alpenglow
 ```
 
-The build checks the final filesystem against Alpenglow's desktop requirements, including the ban on glibc. The Alpenglow revision is pinned. The sibling compositor and Alpine 3.24 packages follow their current versions.
+The offline QEMU test boots the ISO under BIOS and UEFI. It then boots the kernel and initramfs directly and installs a signed test app as the desktop user. The app calls the SteamOS session selector from inside Flatpak. The test types into the new terminal, checks the user ID, and launches LBreakoutHD. It checks the fullscreen buffer and keyboard events and saves the captures in `build/screens/`. The release excludes the test app, signing key, and game.
 
-## Boot in QEMU
+To compare boot time, idle interrupts, and wake latency using the same guest, run `python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics`. Add `--accel kvm` if you have access to `/dev/kvm`. Keep KVM and software emulation results separate.
 
-Use your local build or extract the `alpengleam-x86_64` artifact from a trusted [test build](https://github.com/softwarecorporation/alpengleam/actions/workflows/build.yml) into `build/`. GitHub keeps these artifacts for one day.
-
-```sh
-qemu-system-x86_64 -machine q35 -cpu max -m 4096 -smp 2 -nodefaults \
-  -device virtio-gpu-pci -device virtio-keyboard-pci -device virtio-tablet-pci \
-  -nic none -serial stdio -monitor none -no-reboot \
-  -kernel build/vmlinuz -initrd build/initramfs.cpio.zst \
-  -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet'
-```
-
-The desktop opens in the QEMU window. The serial console stays in your terminal. This VM has no network or persistent disk. For physical hardware, you need a kernel with the right GPU driver and firmware. There is no Alpengleam installer.
-
-## Start a session
-
-From a regular user's Wayland session, run `alpengleam --check --native PROGRAM` and then `alpengleam --native PROGRAM` with an installed musl-compatible game. The launcher uses Gamescope when it finds an accessible render node and a Vulkan driver that reports `VK_EXT_physical_device_drm`. Otherwise, it starts the program directly. That path needs a Wayland-native app. Lavapipe lets the desktop run in a VM without GPU acceleration.
-
-Steam mode requires Gamescope and a compatible GPU. Install Flatpak, `com.valvesoftware.Steam` and its runtime separately, then run `alpengleam --check` and `alpengleam`. The launcher requests gamepad mode. This build includes no Flatpak, Steam, Proton or glibc runtime. The check does not render a frame. Steam and physical GPU play are unverified.
+For a local shell-only build, omit `WITH_FLATPAK=1` and skip the Flatpak test.
 
 ## Review upstream changes
 

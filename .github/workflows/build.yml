@@ -31,18 +31,23 @@ jobs:
         run: |
           sh tests/session.sh
           python3 -B -m unittest discover -s tests
+      - name: Prepare the signed Flatpak and fullscreen game on a separate test disk
+        run: |
+          mkdir -p build
+          docker run --rm -i alpine:3.24 sh -s < tests/qemu-fixtures.sh > build/test.tar
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.16.0
       - name: Build the pinned musl desktop and gaming layer
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y cpio lz4 qemu-system-x86 zstd
+          sudo apt-get install -y cpio lz4 ovmf qemu-system-x86 xorriso zstd
           git clone --filter=blob:none --no-checkout https://github.com/softwarecorporation/alpenglow ../alpenglow
           git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
           ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 sh ../alpenglow/scripts/boot-native.sh
           WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
+          sh scripts/live-iso.sh
       - name: Check desktop access without a state disk
         run: |
           lz4 -dc build/initramfs.cpio.lz4 | docker run --rm -i --network none -w /rootfs alpine:3.24 sh -eu -c '
@@ -62,8 +67,26 @@ jobs:
           path: |
             build/vmlinuz
             build/initramfs.cpio.lz4
+            build/alpengleam-x86_64.iso
+            build/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      - name: Boot the uploaded pair and switch to an interactive desktop
-        run: python3 -B tests/qemu.py ../alpenglow
+      - name: Boot both firmwares, switch from Flatpak to a shell and play fullscreen
+        run: |
+          python3 -B tests/qemu.py ../alpenglow
+          (cd build && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: qemu-screens
+          path: build/screens/*.ppm
+          retention-days: 3
+      - name: Compare timers and CPU limits with the desktop running
+        run: |
+          bench=(python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics)
+          if [ -c /dev/kvm ] && [ "$(stat -c %G /dev/kvm)" = kvm ]; then
+            sudo -n runuser -u "$USER" -g kvm -- env PATH="$PATH" "${bench[@]}" --accel kvm
+          else
+            "${bench[@]}" --accel tcg
+          fi

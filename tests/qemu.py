@@ -1,10 +1,10 @@
-"""Boot the release pair offline. Exercise the display, not the serial root shell."""
+"""Boot the release files offline. Exercise the display, not the serial root shell."""
 
 import json
 from pathlib import Path
 import runpy
-import secrets
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -32,42 +32,74 @@ def type_keys(work, text, reply):
                 time.sleep(0.14)
 
 
-def verify(console, work, reply):
-    password = "Ag!" + secrets.token_urlsafe(24)
+def verify(console, work, reply, media):
     console.expect(b"login:", "boot", 180, reject=b"Kernel panic")
-    console.send("root")
-    for prompt in (b"new password:", b"retype password:", b"password:"):
-        console.expect(prompt, "first login")
-        console.send(password)
-    console.expect(rb"(?:^|\n)[^\r\n]*[#$] $", "serial authentication")
+    console.first_login()
     console.command("grep -qx 0-3 /sys/devices/system/cpu/online && "
                     "cage -v | grep -Fq '0.3.1' && test -x /usr/bin/flatpak",
                     "four CPUs and gaming runtime")
     console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof foot && break; "
                     "sleep 1; done; /bin/busybox pidof foot && sleep 2", "desktop startup")
+    if media != "direct":
+        type_keys(work, "id -u > /tmp/typed\n", reply)
+        console.command("sleep 1; grep -qx 770 /tmp/typed && grep -qw alpenglow.live=1 /proc/cmdline "
+                        "&& ! grep -q ' /state ' /proc/mounts", "live shell")
+        print(f"PASS: {media} ISO opened an interactive desktop as UID 770", flush=True)
+        return
 
-    # With no Steam installation, boot must reach a usable shell. Run the real
-    # selector as its own session leader, as if launched directly at login.
-    launch = """set -eu
+    # A signed local app calls the real selector through the sandbox. No Steam
+    # account, network, writable host share or change to the release pair.
+    console.command("/bin/busybox tar -xf /dev/vda -C /tmp", "read signed fixture")
+    launch = r"""set -eu
+exec > /tmp/fixture.log 2>&1
 test "$(id -u)" = 770
 test "$ALPENGLEAM_DESKTOP" = 1
 alpengleam --check desktop
 if alpengleam --check steam; then exit 1; fi
+flatpak --user remote-add --gpg-import=/tmp/test.gpg offline file:///tmp/repo
+flatpak --user install -y --noninteractive offline org.alpengleam.Switch
+runtime=$(flatpak --user info --show-runtime org.alpengleam.Switch)
+flatpak --user info "runtime/$runtime"
 id -u > /tmp/first
 cd "$HOME"
 unset ALPENGLEAM_DESKTOP
-exec alpengleam-session steamos-session-select desktop"""
+exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
+    --talk-name=com.steampowered.SteamOSManager1 \
+    --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin org.alpengleam.Switch"""
     console.command("printf '%s\\n' " + shlex.quote(launch) + " > /tmp/launch", "prepare switch")
     type_keys(work, "cd /tmp\nsh launch\n", reply)
+    console.command("for i in $(/bin/busybox seq 1 60); do test -s /tmp/first && break; "
+                    "sleep 1; done; grep -qx 770 /tmp/first", "signed Flatpak install as UID 770")
     console.command("for i in $(/bin/busybox seq 1 30); do "
-                    "test -s /tmp/first && test $(/bin/busybox pidof foot | wc -w) = 2 && break; "
-                    "sleep 1; done; grep -qx 770 /tmp/first && "
+                    "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
     # The first terminal is still waiting in /tmp. Only the new one is in HOME.
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
                     "keyboard input in switched shell")
-    print("PASS: boot, fallback, SteamOS desktop request and keyboard input as UID 770")
+    print("PASS: fallback, signed Flatpak install, sandboxed desktop request and keyboard input as UID 770")
+
+    # Exercise the same fullscreen negotiation that returned a 1×1 buffer on
+    # Cage 0.3.0. The temporary game files disappear with the guest's RAM.
+    console.command('cp /tmp/game/lbreakouthd /usr/bin/ && cp -R /tmp/game/data /usr/share/lbreakouthd '
+                    '&& cp -R /tmp/game/scores /var/lbreakouthd && for f in /tmp/game/lib/*; do '
+                    'test -e "/usr/lib/${f##*/}" || cp "$f" /usr/lib/ || exit 1; done', "game fixture")
+    game = ('mkdir -p .lbreakouthd/levels .lbreakouthd/themes && '
+            'SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software '
+            'WAYLAND_DEBUG=client lbreakouthd >/tmp/game.log 2>/tmp/wayland.log')
+    console.command("printf '%s\\n' " + shlex.quote(game) + " > /tmp/play", "prepare game")
+    type_keys(work, "sh /tmp/play\n", reply)
+    console.command("for i in $(/bin/busybox seq 1 80); do "
+                    "test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30 && break; sleep 1; done; "
+                    "grep -q 'set_fullscreen' /tmp/wayland.log && "
+                    "grep -q 'create_buffer.* 1280, 720,' /tmp/wayland.log && "
+                    "grep -q 'wl_keyboard.*enter' /tmp/wayland.log", "1280×720 game buffer and keyboard focus", 100)
+    for key in "\n\n\n\n ":
+        time.sleep(3)
+        type_keys(work, key, reply)
+    console.command("sleep 2; grep -q 'wl_keyboard.*key(.* 57, 1)' /tmp/wayland.log && "
+                    "test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30", "Space key and game frames")
+    print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
 
 
 def main():
@@ -75,24 +107,46 @@ def main():
     acceptance = runpy.run_path(str(scripts / "test-release-image-acceptance.py"))
     desktop = runpy.run_path(str(scripts / "test-release-desktop-boot.py"))
     build = Path(__file__).resolve().parents[1] / "build"
-    args = ["qemu-system-x86_64", "-machine", "q35", "-accel", "tcg", "-cpu", "max",
+    screens = build / "screens"
+    screens.mkdir(exist_ok=True)
+    args = ["qemu-system-x86_64", "-accel", "tcg",
             "-m", "4096", "-smp", "4", "-nodefaults", "-no-reboot", "-nic", "none",
             "-device", "virtio-gpu-pci,xres=1280,yres=720", "-device", "virtio-keyboard-pci",
             "-device", "virtio-tablet-pci", "-display", "none", "-monitor", "none",
-            "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off",
-            "-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
-            "-append", "console=ttyS0,115200 alpenglow.live=1 init=/init quiet"]
-    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-        work = Path(directory)
-        proc = subprocess.Popen(args, cwd=work)
-        try:
-            console = acceptance["Console"](proc, work / "serial.sock")
+            "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off"]
+    for media in ("BIOS", "UEFI", "direct"):
+        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+            work = Path(directory)
+            machine = desktop["machine"]("x86_64", work) if media == "UEFI" else ["-machine", "q35", "-cpu", "max"]
+            if media == "direct":
+                boot = ["-drive", f"file={build / 'test.tar'},if=virtio,format=raw,readonly=on",
+                        "-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
+                        "-append", "console=ttyS0,115200 alpenglow.live=1 init=/init quiet"]
+            else:
+                boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso")]
+            print(f"Booting {media}", flush=True)
+            proc = subprocess.Popen(args + machine + boot, cwd=work)
             try:
-                verify(console, work, desktop["qmp_reply"])
+                console = acceptance["Console"](proc, work / "serial.sock")
+                try:
+                    verify(console, work, desktop["qmp_reply"], media)
+                    desktop["screendump"](work)
+                    shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
+                except RuntimeError:
+                    # Never dump the serial transcript: it includes password setup.
+                    if media == "direct" and proc.poll() is None:
+                        try:
+                            console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log /tmp/wayland.log; echo END-LOG")
+                            console.expect(rb"\nSTART-LOG\r?\n", "fixture log start", 5)
+                            log = console.expect(rb"\nEND-LOG\r?\n", "fixture log end", 10)
+                            print(log.decode(errors="replace"))
+                        except (RuntimeError, OSError):
+                            print("No fixture log available.")
+                    raise
+                finally:
+                    console.close()
             finally:
-                console.close()
-        finally:
-            acceptance["stop"](proc)
+                acceptance["stop"](proc)
 
 
 if __name__ == "__main__":
