@@ -132,14 +132,19 @@ rm "$tmp/desktop"
 
 # A Steam launch from a shell should return to it, not start a second shell.
 export ALPENGLEAM_DESKTOP=1
-start_game nested
-sh "$(dirname "$0")/../bin/steamos-session-select" desktop
-wait "$supervisor"
-supervisor=
+selector=$(dirname "$0")/../bin/steamos-session-select
+for target in desktop plasma plasma-wayland; do
+    start_game nested
+    if sh "$selector" gamescope; then exit 1; fi
+    kill -0 "$supervisor"
+    sh "$selector" "$target"
+    wait "$supervisor"
+    supervisor=
+    test ! -e "$tmp/desktop"
+    test -e "$tmp/term"
+    kill -0 "$unrelated"
+done
 unset ALPENGLEAM_DESKTOP
-test ! -e "$tmp/desktop"
-test -e "$tmp/term"
-kill -0 "$unrelated"
 
 start_game disconnect
 kill "$bus"

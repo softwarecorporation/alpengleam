@@ -71,14 +71,19 @@ if [ "$check" = yes ]; then
     echo "alpengleam: $mode prerequisites found."
     exit 0
 fi
-if [ "$mode" = desktop ]; then
-    export ENV=/etc/alpengleam/desktop.sh
-    exec foot --fullscreen --title=Alpengleam -o pad=24x20 -f 'DejaVu Sans Mono:size=13' /bin/sh -i
+if [ "$mode" = steam ]; then
+    requested=$#
+    # The Steam sandbox has its own /usr. Expose only the read-only selector for
+    # clients which call steamos-session-select instead of the D-Bus method.
+    set -- alpengleam-session gamescope --backend wayland --fullscreen --steam -- \
+        flatpak --user run --filesystem=/opt/alpengleam:ro \
+        --talk-name=com.steampowered.SteamOSManager1 \
+        --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin \
+        com.valvesoftware.Steam -gamepadui -steamos3
+    if [ "$requested" != 0 ]; then exec "$@"; fi
+    # Don't let greetd loop on a driver or runtime failure after preflight.
+    if "$@"; then exit 0; fi
+    echo 'alpengleam: Steam session failed. Opening Desktop.' >&2
 fi
-# The Steam sandbox has its own /usr. Expose only the read-only selector for
-# clients which call steamos-session-select instead of the D-Bus method.
-exec alpengleam-session gamescope --backend wayland --fullscreen --steam -- \
-    flatpak --user run --filesystem=/opt/alpengleam:ro \
-    --talk-name=com.steampowered.SteamOSManager1 \
-    --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin \
-    com.valvesoftware.Steam -gamepadui -steamos3
+export ENV=/etc/alpengleam/desktop.sh
+exec foot --fullscreen --title=Alpengleam -o pad=24x20 -f 'DejaVu Sans Mono:size=13' /bin/sh -i

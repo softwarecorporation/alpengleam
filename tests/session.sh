@@ -78,6 +78,7 @@ cat > "$tmp/bin/gamescope" <<'SH'
 set -eu
 : > "$XDG_RUNTIME_DIR/launched"
 test "$1 $2 $3 $4 $5" = '--backend wayland --fullscreen --steam --'
+if [ -e "$XDG_RUNTIME_DIR/fail-start" ]; then exit 22; fi
 shift 5
 exec "$@"
 SH
@@ -115,4 +116,11 @@ test -f "$tmp/supervised"
 test -f "$tmp/launched"
 test -f "$tmp/steam"
 test ! -e "$tmp/desktop"
+
+# A driver can pass vulkaninfo but fail to start the compositor.
+touch "$tmp/fail-start"
+if session steam; then exit 1; else test "$?" = 22; fi
+test ! -e "$tmp/desktop"
+session
+test -f "$tmp/desktop"
 echo 'Session tests passed.'
