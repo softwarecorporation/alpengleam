@@ -155,8 +155,8 @@ def main():
     screens.mkdir(exist_ok=True)
     args = ["qemu-system-x86_64", "-accel", "tcg",
             "-m", "4096", "-smp", "4", "-nodefaults", "-no-reboot",
-            "-device", "virtio-gpu-pci,xres=1280,yres=720", "-device", "virtio-keyboard-pci",
-            "-device", "virtio-tablet-pci", "-display", "none", "-monitor", "none",
+            "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci",
+            "-display", "none", "-monitor", "none",
             "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off"]
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         # Only the disposable, sparsely expanded image ever receives writes.
@@ -169,6 +169,9 @@ def main():
             work = Path(directory) / media
             work.mkdir()
             machine = desktop["machine"]("x86_64", work) if media == "UEFI" else ["-machine", "q35", "-cpu", "max"]
+            # Cover both a handheld's 16:10 panel and a 16:9 monitor.
+            height = 800 if media == "UEFI" else 720
+            machine += ["-device", f"virtio-gpu-pci,xres=1280,yres={height}"]
             if media in ("install", "direct"):
                 options = "console=ttyS0,115200 alpenglow.state=LABEL=alpenglow-state init=/init quiet"
                 if media == "install":
@@ -195,6 +198,9 @@ def main():
                         continue
                     desktop["screendump"](work)
                     shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
+                    with (work / "screen.ppm").open("rb") as frame:
+                        if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
+                            raise RuntimeError(f"{media} did not use the 1280×{height} output")
                 except RuntimeError:
                     # Never dump the serial transcript: it includes password setup.
                     if media in ("install", "direct") and proc.poll() is None:

@@ -65,7 +65,7 @@ curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporati
 python3 -B tests/qemu.py ../alpenglow
 ```
 
-The QEMU test boots the ISO under BIOS and UEFI and checks that neither boot mounts the attached state disk. It then boots the kernel and initramfs directly, installs a signed test app as the desktop user on a disposable copy of the Alpenglow state partition, and reboots.
+The QEMU test boots the ISO at 1280×720 under BIOS and 1280×800 under UEFI. It checks the display size, types into each shell and verifies that neither boot mounts the attached state disk. It then boots the kernel and initramfs directly, installs a signed test app as the desktop user on a disposable copy of the Alpenglow state partition, and reboots.
 
 Inside Flatpak, the app exercises a kernel NT semaphore and a virtual gamepad, checks that it cannot read the keyboard, then calls the SteamOS session selector. The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
 
