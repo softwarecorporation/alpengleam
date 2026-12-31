@@ -27,12 +27,14 @@ qemu-system-x86_64 -machine q35 -cpu max -m 4096 -smp 4 -nodefaults \
 
 Type in the QEMU window. The host terminal shows the separate serial login. This VM has no network, persistent disk, or Vulkan DRM device. Closing QEMU discards its files. Alpengleam does not include an installer.
 
-To skip the boot menu, download and verify `vmlinuz` and `initramfs.cpio.lz4` instead of the ISO. Replace the last line of the QEMU command with:
+On x86_64 Linux with access to `/dev/kvm`, replace `-cpu max` with `-accel kvm -cpu host`. To skip the boot menu and empty SATA ports, download `vmlinuz` and `initramfs.cpio.lz4` from the same release and verify them against `SHA256SUMS`. For the single-bus VM above, change `-machine q35` to `-machine q35,sata=off` and replace the last line with:
 
 ```sh
   -kernel vmlinuz -initrd initramfs.cpio.lz4 \
-  -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet'
+  -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet pci=lastbus=0'
 ```
+
+Keep normal SATA and PCI discovery for the ISO, physical hardware, or other machine layouts.
 
 To keep files between boots, attach a dedicated Alpenglow state disk with a bcachefs volume labeled `alpenglow-state`. Replace `alpenglow.live=1` with `alpenglow.state=LABEL=alpenglow-state`. The live flag skips the state disk even when you attach one. Use a separate disk for testing because the guest writes to it.
 
@@ -69,7 +71,7 @@ The QEMU test boots the ISO at 1280×720 under BIOS and 1280×800 under UEFI. It
 
 Next, the test boots the kernel and initramfs directly with a disposable copy of the Alpenglow state partition. The desktop user installs a signed test app and runs `vkcube` through both Wayland and Xwayland with software Vulkan.
 
-After reboot, the Flatpak app exercises a kernel NT semaphore and a virtual gamepad. It reads the X11 keyboard layout, checks that it cannot read raw keyboard events, then calls the SteamOS session selector. The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
+After reboot, the Flatpak app runs a static 32-bit x86 program, exercises a kernel NT semaphore and presses and releases a virtual gamepad button. It reads the X11 keyboard layout, checks that it cannot read raw keyboard events, then calls the SteamOS session selector. The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
 
 To compare boot time, idle interrupts, and wake latency using the same guest, run `python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics`. Add `--accel kvm` if you have access to `/dev/kvm`. Keep KVM and software emulation results separate.
 
