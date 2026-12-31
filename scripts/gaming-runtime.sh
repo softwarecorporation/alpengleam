@@ -42,6 +42,8 @@ mkdir -p /out/etc/udev/rules.d
 cat > /out/etc/udev/rules.d/71-alpengleam.rules <<'EOF'
 SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="alpenglow", MODE="0660"
 SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", GROUP="alpenglow", MODE="0660"
+# Steam Input creates virtual gamepads. Do not grant the session the input group.
+SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="alpenglow", MODE="0660"
 EOF
 loader=/lib/ld-musl-x86_64.so.1
 mkdir -p /out/usr/share/vulkan/icd.d /out/usr/share/vulkan/implicit_layer.d

@@ -2,7 +2,7 @@
 # Run in a disposable x86_64 Alpine container. Never export the signing key.
 set -eu
 exec 3>&1 >&2
-apk add --no-cache dbus flatpak gnupg lbreakouthd
+apk add --no-cache dbus flatpak gnupg lbreakouthd gcc musl-dev linux-headers
 cd /tmp
 export GNUPGHOME=/tmp/signing
 mkdir -m 700 "$GNUPGHOME"
@@ -31,13 +31,22 @@ name=org.alpengleam.Switch
 runtime=org.alpengleam.Platform/x86_64/1
 sdk=org.alpengleam.Platform/x86_64/1
 command=switch
+
+[Context]
+devices=all;
 EOF
+# Match Steam's device visibility inside the offline guest, never on the host.
+cc -Os -Wall -Wextra -Werror -o app/files/bin/game-devices /tests/game-devices.c
 cat > app/files/bin/switch <<'EOF'
 #!/bin/sh
 set -eu
 test -f /.flatpak-info
 test "$(busybox id -u)" = 770
 test ! -w /opt/alpengleam/steamos-session-select
+for event in /dev/input/event*; do
+    test -c "$event" && test ! -r "$event" && test ! -w "$event" || exit 1
+done
+game-devices
 exec steamos-session-select desktop
 EOF
 chmod +x app/files/bin/switch

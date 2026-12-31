@@ -94,6 +94,8 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     console.command("for i in $(/bin/busybox seq 1 30); do "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
+    console.command("grep -Fxq 'NTSYNC and virtual gamepad passed' /tmp/fixture.log", "game devices in Flatpak")
+    print("PASS: sandboxed user exercised NTSYNC and gamepad press/release without keyboard access", flush=True)
     # The first terminal is still waiting in /tmp. Only the new one is in HOME.
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
@@ -137,6 +139,11 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
                     "test $frames -gt $((start + 30)) && break; sleep 1; done; "
                     "test $frames -gt $((start + 30))", "continued rendering after Space")
     print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
+    console.command("readlink /sys/class/net/eth0/device/driver | grep -q '/e1000e$' && "
+                    "/bin/busybox ifconfig eth0 | grep -Fq 10.0.2.15 && "
+                    "/bin/busybox route -n | grep -Eq '^0.0.0.0 +10.0.2.2 ' && "
+                    "grep -q '^nameserver ' /etc/resolv.conf", "isolated wired DHCP and resolver")
+    print("PASS: emulated Intel Ethernet received a lease and a default route", flush=True)
 
 
 def main():
@@ -147,7 +154,7 @@ def main():
     screens = build / "screens"
     screens.mkdir(exist_ok=True)
     args = ["qemu-system-x86_64", "-accel", "tcg",
-            "-m", "4096", "-smp", "4", "-nodefaults", "-no-reboot", "-nic", "none",
+            "-m", "4096", "-smp", "4", "-nodefaults", "-no-reboot",
             "-device", "virtio-gpu-pci,xres=1280,yres=720", "-device", "virtio-keyboard-pci",
             "-device", "virtio-tablet-pci", "-display", "none", "-monitor", "none",
             "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off"]
@@ -173,6 +180,8 @@ def main():
             else:
                 boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso"),
                         "-drive", f"file={state},if=virtio,format=raw,snapshot=on"]
+            # SLIRP serves DHCP locally. Forbid guest access to the host and the Internet.
+            boot += ["-nic", "user,model=e1000e,restrict=on" if media == "direct" else "none"]
             print(f"Booting {media}", flush=True)
             proc = subprocess.Popen(args + machine + boot, cwd=work)
             try:
@@ -193,6 +202,9 @@ def main():
                             desktop["screendump"](work)
                             shutil.copyfile(work / "screen.ppm", screens / "failure.ppm")
                             console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log; "
+                                         "ls -l /dev/ntsync /dev/uinput /dev/input/; "
+                                         "/bin/busybox ifconfig eth0; /bin/busybox route -n; "
+                                         "cat /etc/resolv.conf /proc/sys/net/ipv4/conf/all/rp_filter; "
                                          "grep -E 'wl_output.*mode|xdg_toplevel.*(full|configure)|create_buffer|wl_keyboard' "
                                          "/tmp/wayland.log | tail -n 40; echo END-LOG")
                             console.expect(rb"\nSTART-LOG\r?\n", "fixture log start", 5)
