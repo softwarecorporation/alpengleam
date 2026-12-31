@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+# Older Steam clients name the desktop after Plasma. They all open the same shell.
+case "$#:${1-}" in
+    1:desktop|1:plasma|1:plasma-wayland) ;;
+    *) echo 'Usage: steamos-session-select desktop' >&2; exit 2 ;;
+esac
+exec dbus-send --session --print-reply --dest=com.steampowered.SteamOSManager1 \
+    /com/steampowered/SteamOSManager1 com.steampowered.SteamOSManager1.SessionManagement1.SwitchToDesktopMode

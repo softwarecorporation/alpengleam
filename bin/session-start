@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+
+export XDG_RUNTIME_DIR=/run/user/770
+case "$(id -u):${1-}" in
+    0:--prepare)
+        # dinit prepares the private directory before greetd drops privileges.
+        mkdir -p "$XDG_RUNTIME_DIR"
+        chmod 700 "$XDG_RUNTIME_DIR"
+        chown 770:770 "$XDG_RUNTIME_DIR"
+        exit 0 ;;
+    770:) ;;
+    *) exit 1 ;;
+esac
+
+export HOME=/var/lib/alpenglow/files XDG_CACHE_HOME=/var/cache/alpenglow
+export XDG_CONFIG_HOME=/var/lib/alpenglow/system/config
+export XDG_DATA_HOME=/var/lib/alpenglow/system/data
+export XDG_STATE_HOME=/var/lib/alpenglow/system/state
+export XDG_SESSION_TYPE=wayland LIBSEAT_BACKEND=seatd
+cd "$HOME"
+
+# The virtio 2D device offers no accelerated renderer for the kiosk compositor.
+if [ -e /sys/bus/virtio/drivers/virtio_gpu ]; then
+    for device in /sys/bus/virtio/drivers/virtio_gpu/virtio*; do
+        if [ -d "$device" ]; then
+            export WLR_RENDERER=pixman WLR_NO_HARDWARE_CURSORS=1
+        fi
+    done
+fi
+IFS= read -r cmdline < /proc/cmdline
+case " $cmdline " in
+    *' alpengleam.session=desktop '*) set -- desktop ;;
+    *) set -- ;;
+esac
+exec cage -- dbus-run-session -- alpengleam "$@"

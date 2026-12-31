@@ -9,9 +9,10 @@ test -x "$native/rootfs/usr/bin/alpenglowed"
 test -f "$native/rootfs/usr/lib/libvulkan_intel.so"
 test -s "$native/vmlinuz"
 mkdir -p "$here/build"
-docker run --rm -i --platform linux/amd64 \
-    -v "$native/rootfs:/base:ro" -v "$here/bin/alpengleam:/launcher:ro" \
+docker run --rm --platform linux/amd64 -e WITH_FLATPAK="${WITH_FLATPAK:-0}" \
+    -v "$native/rootfs:/base:ro" -v "$here/bin:/gleam/bin:ro" -v "$here/src:/gleam/src:ro" \
+    -v "$here/scripts:/gleam/scripts:ro" -v "$here/tests:/gleam/tests:ro" \
     -v "$base/scripts:/src/scripts:ro" -v "$base/editions.toml:/src/editions.toml:ro" \
     -v "$base/system/backends/appliance:/src/system/backends/appliance:ro" \
-    -v "$here/build:/build" alpine:3.24 sh -eu < "$here/scripts/gaming-runtime.sh"
+    -v "$here/build:/build" alpine:3.24 sh /gleam/scripts/gaming-runtime.sh
 cp "$native/vmlinuz" "$here/build/vmlinuz"
