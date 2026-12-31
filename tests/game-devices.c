@@ -15,20 +15,20 @@
 
 int main(void)
 {
-    // A binary semaphore releases exactly one waiter without a userspace server.
+    // Consume the only token, then check that a second immediate wait times out.
     int nt = open("/dev/ntsync", O_RDONLY);
     CHECK(nt >= 0);
     struct ntsync_sem_args initial = {.count = 1, .max = 1};
     int sem = ioctl(nt, NTSYNC_IOC_CREATE_SEM, &initial);
     CHECK(sem >= 0);
-    struct ntsync_wait_args wait = {.objs = (uintptr_t)&sem, .count = 1, .index = UINT32_MAX};
+    // Linux requires a nonzero owner even when no mutex is involved.
+    struct ntsync_wait_args wait = {.objs = (uintptr_t)&sem, .count = 1, .index = UINT32_MAX, .owner = getpid()};
     CHECK(ioctl(nt, NTSYNC_IOC_WAIT_ANY, &wait) == 0 && wait.index == 0);
     CHECK(ioctl(nt, NTSYNC_IOC_WAIT_ANY, &wait) == -1 && errno == ETIMEDOUT);
     close(sem);
     close(nt);
 
-    // eudev rejects a lone button as a possible keyboard. Wait for it to
-    // classify the pad and grant access to this device's event node only.
+    // Wait for eudev to classify the pad and grant access to its event node only.
     int pad = open("/dev/uinput", O_RDWR);
     CHECK(pad >= 0);
     CHECK(ioctl(pad, UI_SET_EVBIT, EV_KEY) == 0);
