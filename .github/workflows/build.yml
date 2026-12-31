@@ -39,6 +39,7 @@ jobs:
         with:
           version: 0.16.0
       - name: Build the pinned musl desktop and gaming layer
+        id: image
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y cpio lz4 ovmf qemu-system-x86 xorriso zstd
@@ -83,6 +84,7 @@ jobs:
           path: build/screens/*.ppm
           retention-days: 3
       - name: Compare timers and CPU limits with the desktop running
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
         run: |
           bench=(python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics)
           if [ -c /dev/kvm ] && [ "$(stat -c %G /dev/kvm)" = kvm ]; then

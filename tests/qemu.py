@@ -32,7 +32,8 @@ def type_keys(work, text, reply):
                 time.sleep(0.14)
 
 
-def verify(console, work, reply, media):
+def verify(console, work, desktop, media, screens):
+    reply = desktop["qmp_reply"]
     console.expect(b"login:", "boot", 180, reject=b"Kernel panic")
     console.first_login()
     console.command("grep -qx 0-3 /sys/devices/system/cpu/online && "
@@ -77,7 +78,9 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
                     "keyboard input in switched shell")
-    print("PASS: fallback, signed Flatpak install, sandboxed desktop request and keyboard input as UID 770")
+    desktop["screendump"](work)
+    shutil.copyfile(work / "screen.ppm", screens / "switched.ppm")
+    print("PASS: signed Flatpak requested Desktop and the new shell accepted input as UID 770", flush=True)
 
     # Exercise the same fullscreen negotiation that returned a 1×1 buffer on
     # Cage 0.3.0. The temporary game files disappear with the guest's RAM.
@@ -89,16 +92,17 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
             'WAYLAND_DEBUG=client lbreakouthd >/tmp/game.log 2>/tmp/wayland.log')
     console.command("printf '%s\\n' " + shlex.quote(game) + " > /tmp/play", "prepare game")
     type_keys(work, "sh /tmp/play\n", reply)
+    # Mesa can submit frames before the application dispatches keyboard events.
     console.command("for i in $(/bin/busybox seq 1 80); do "
-                    "test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30 && break; sleep 1; done; "
-                    "grep -q 'set_fullscreen' /tmp/wayland.log && "
-                    "grep -q 'create_buffer.* 1280, 720,' /tmp/wayland.log && "
-                    "grep -q 'wl_keyboard.*enter' /tmp/wayland.log", "1280×720 game buffer and keyboard focus", 100)
+                    "grep -q 'wl_keyboard.*enter' /tmp/wayland.log && break; sleep 1; done; "
+                    "grep -q 'wl_keyboard.*enter' /tmp/wayland.log", "game keyboard focus", 100)
+    console.command("grep -q 'set_fullscreen' /tmp/wayland.log", "game fullscreen request")
+    console.command("grep -q 'create_buffer.* 1280, 720,' /tmp/wayland.log", "1280×720 game buffer")
     for key in "\n\n\n\n ":
         time.sleep(3)
         type_keys(work, key, reply)
-    console.command("sleep 2; grep -q 'wl_keyboard.*key(.* 57, 1)' /tmp/wayland.log && "
-                    "test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30", "Space key and game frames")
+    console.command("sleep 2; grep -q 'wl_keyboard.*key(.* 57, 1)' /tmp/wayland.log", "Space key in game")
+    console.command("test $(grep -c 'wl_surface.*attach' /tmp/wayland.log) -gt 30", "game frames")
     print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
 
 
@@ -129,14 +133,18 @@ def main():
             try:
                 console = acceptance["Console"](proc, work / "serial.sock")
                 try:
-                    verify(console, work, desktop["qmp_reply"], media)
+                    verify(console, work, desktop, media, screens)
                     desktop["screendump"](work)
                     shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
                 except RuntimeError:
                     # Never dump the serial transcript: it includes password setup.
                     if media == "direct" and proc.poll() is None:
                         try:
-                            console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log /tmp/wayland.log; echo END-LOG")
+                            desktop["screendump"](work)
+                            shutil.copyfile(work / "screen.ppm", screens / "failure.ppm")
+                            console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log; "
+                                         "grep -E 'wl_output.*mode|xdg_toplevel.*(full|configure)|create_buffer|wl_keyboard' "
+                                         "/tmp/wayland.log | tail -n 40; echo END-LOG")
                             console.expect(rb"\nSTART-LOG\r?\n", "fixture log start", 5)
                             log = console.expect(rb"\nEND-LOG\r?\n", "fixture log end", 10)
                             print(log.decode(errors="replace"))
