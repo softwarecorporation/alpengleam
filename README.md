@@ -61,10 +61,11 @@ ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 
 WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
 sh scripts/live-iso.sh
 docker run --rm -i alpine:3.24 sh -s < tests/qemu-fixtures.sh > build/test.tar
+curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporation/alpenglow/releases/download/v0.1.960/alpenglow-v0.1.960-potato-x86_64.img.zst
 python3 -B tests/qemu.py ../alpenglow
 ```
 
-The offline QEMU test boots the ISO under BIOS and UEFI. It then boots the kernel and initramfs directly and installs a signed test app as the desktop user. The app calls the SteamOS session selector from inside Flatpak. The test types into the new terminal, checks the user ID, and launches LBreakoutHD. It checks the fullscreen buffer and keyboard events and saves the captures in `build/screens/`. The release excludes the test app, signing key, and game.
+The offline QEMU test boots the ISO under BIOS and UEFI and checks that neither boot mounts the attached state disk. It then boots the kernel and initramfs directly, installs a signed test app as the desktop user on a disposable copy of the Alpenglow state partition, and reboots. The saved app calls the SteamOS session selector from inside Flatpak. The test types into the new terminal, checks the user ID, and launches LBreakoutHD. It checks the fullscreen buffer and keyboard events and saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
 
 To compare boot time, idle interrupts, and wake latency using the same guest, run `python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics`. Add `--accel kvm` if you have access to `/dev/kvm`. Keep KVM and software emulation results separate.
 

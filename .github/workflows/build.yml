@@ -35,6 +35,7 @@ jobs:
         run: |
           mkdir -p build
           docker run --rm -i alpine:3.24 sh -s < tests/qemu-fixtures.sh > build/test.tar
+          curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporation/alpenglow/releases/download/v0.1.960/alpenglow-v0.1.960-potato-x86_64.img.zst
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.16.0

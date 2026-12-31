@@ -32,16 +32,20 @@ def type_keys(work, text, reply):
                 time.sleep(0.14)
 
 
-def verify(console, work, desktop, media, screens):
+def verify(console, work, desktop, media, screens, password):
     reply = desktop["qmp_reply"]
     console.expect(b"login:", "boot", 180, reject=b"Kernel panic")
-    console.first_login()
+    if media == "direct":
+        console.send("root")
+        console.authenticate(password)
+    else:
+        password = console.first_login()
     console.command("grep -qx 0-3 /sys/devices/system/cpu/online && "
                     "cage -v | grep -Fq '0.3.1' && test -x /usr/bin/flatpak",
                     "four CPUs and gaming runtime")
     console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof foot && break; "
                     "sleep 1; done; /bin/busybox pidof foot && sleep 2", "desktop startup")
-    if media != "direct":
+    if media in ("BIOS", "UEFI"):
         type_keys(work, "id -u > /tmp/typed\n", reply)
         console.command("sleep 1; grep -qx 770 /tmp/typed && grep -qw alpenglow.live=1 /proc/cmdline "
                         "&& ! grep -q ' /state ' /proc/mounts", "live shell")
@@ -50,15 +54,30 @@ def verify(console, work, desktop, media, screens):
 
     # A signed local app calls the real selector through the sandbox. No Steam
     # account, network, writable host share or change to the release pair.
-    console.command("/bin/busybox tar -xf /dev/vda -C /tmp", "read signed fixture")
+    console.command("grep -q ' /state bcachefs rw' /proc/mounts && "
+                    "grep -q ' /var/lib/alpenglow ' /proc/mounts", "persistent desktop")
+    if media == "install":
+        console.command("/bin/busybox tar -xf /dev/vda -C /tmp test.gpg repo", "read signed fixture")
+        install = r"""set -eu
+exec > /tmp/fixture.log 2>&1
+flatpak --user remote-add --gpg-import=/tmp/test.gpg offline file:///tmp/repo
+flatpak --user install -y --noninteractive offline org.alpengleam.Switch
+id -u > "$HOME/installed"
+"""
+        console.command("printf '%s\\n' " + shlex.quote(install) + " > /tmp/install", "prepare install")
+        type_keys(work, "sh /tmp/install\n", reply)
+        console.command("for i in $(/bin/busybox seq 1 60); do test -s /var/lib/alpenglow/files/installed "
+                        "&& break; sleep 1; done; grep -qx 770 /var/lib/alpenglow/files/installed",
+                        "signed Flatpak install as UID 770")
+        return password
+
     launch = r"""set -eu
 exec > /tmp/fixture.log 2>&1
 test "$(id -u)" = 770
 test "$ALPENGLEAM_DESKTOP" = 1
 alpengleam --check desktop
 if alpengleam --check steam; then exit 1; fi
-flatpak --user remote-add --gpg-import=/tmp/test.gpg offline file:///tmp/repo
-flatpak --user install -y --noninteractive offline org.alpengleam.Switch
+grep -qx 770 "$HOME/installed"
 runtime=$(flatpak --user info --show-runtime org.alpengleam.Switch)
 flatpak --user info "runtime/$runtime"
 id -u > /tmp/first
@@ -70,7 +89,8 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     console.command("printf '%s\\n' " + shlex.quote(launch) + " > /tmp/launch", "prepare switch")
     type_keys(work, "cd /tmp\nsh launch\n", reply)
     console.command("for i in $(/bin/busybox seq 1 60); do test -s /tmp/first && break; "
-                    "sleep 1; done; grep -qx 770 /tmp/first", "signed Flatpak install as UID 770")
+                    "sleep 1; done; grep -qx 770 /tmp/first", "saved app, runtime and user file after reboot")
+    print("PASS: user data and the signed Flatpak survived reboot without its installation source", flush=True)
     console.command("for i in $(/bin/busybox seq 1 30); do "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
@@ -86,6 +106,7 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
 
     # Exercise the same fullscreen negotiation that returned a 1×1 buffer on
     # Cage 0.3.0. The temporary game files disappear with the guest's RAM.
+    console.command("/bin/busybox tar -xf /dev/vda -C /tmp game", "read game fixture")
     console.command('cp /tmp/game/lbreakouthd /usr/bin/ && cp -R /tmp/game/data /usr/share/lbreakouthd '
                     '&& cp -R /tmp/game/scores /var/lbreakouthd && for f in /tmp/game/lib/*; do '
                     'test -e "/usr/lib/${f##*/}" || cp "$f" /usr/lib/ || exit 1; done', "game fixture")
@@ -120,27 +141,44 @@ def main():
             "-device", "virtio-gpu-pci,xres=1280,yres=720", "-device", "virtio-keyboard-pci",
             "-device", "virtio-tablet-pci", "-display", "none", "-monitor", "none",
             "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off"]
-    for media in ("BIOS", "UEFI", "direct"):
-        with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-            work = Path(directory)
+    with tempfile.TemporaryDirectory(dir="/tmp") as directory:
+        # Only the disposable, sparsely expanded image ever receives writes.
+        state = Path(directory) / "state.img"
+        subprocess.run(["sha256sum", "-c", "-"], cwd=build, check=True,
+                       input=b"b7916fb24ea9b81026dc45b15cdf1c1a75c571a502d7d6797aea07bd67af7ef9  state.img.zst\n")
+        subprocess.run(["zstd", "-dq", "--sparse", build / "state.img.zst", "-o", state], check=True)
+        password = None
+        for media in ("BIOS", "UEFI", "install", "direct"):
+            work = Path(directory) / media
+            work.mkdir()
             machine = desktop["machine"]("x86_64", work) if media == "UEFI" else ["-machine", "q35", "-cpu", "max"]
-            if media == "direct":
+            if media in ("install", "direct"):
+                options = "console=ttyS0,115200 alpenglow.state=LABEL=alpenglow-state init=/init quiet"
+                if media == "install":
+                    options += " alpengleam.session=desktop"
                 boot = ["-drive", f"file={build / 'test.tar'},if=virtio,format=raw,readonly=on",
+                        "-drive", f"file={state},if=virtio,format=raw",
                         "-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
-                        "-append", "console=ttyS0,115200 alpenglow.live=1 init=/init quiet"]
+                        "-append", options]
             else:
-                boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso")]
+                boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso"),
+                        "-drive", f"file={state},if=virtio,format=raw,snapshot=on"]
             print(f"Booting {media}", flush=True)
             proc = subprocess.Popen(args + machine + boot, cwd=work)
             try:
                 console = acceptance["Console"](proc, work / "serial.sock")
                 try:
-                    verify(console, work, desktop, media, screens)
+                    password = verify(console, work, desktop, media, screens, password)
+                    if media == "install":
+                        console.send("/bin/busybox sync; /bin/busybox reboot -f")
+                        if proc.wait(timeout=120) != 0:
+                            raise RuntimeError("guest reboot failed")
+                        continue
                     desktop["screendump"](work)
                     shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
                 except RuntimeError:
                     # Never dump the serial transcript: it includes password setup.
-                    if media == "direct" and proc.poll() is None:
+                    if media in ("install", "direct") and proc.poll() is None:
                         try:
                             desktop["screendump"](work)
                             shutil.copyfile(work / "screen.ppm", screens / "failure.ppm")
