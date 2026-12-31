@@ -7,6 +7,7 @@ on:
       - .github/workflows/build.yml
       - bin/**
       - scripts/**
+      - src/**
       - tests/**
       - upstream.json
 
@@ -20,10 +21,11 @@ concurrency:
 jobs:
   desktop:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Test the launcher and upstream tracker
         run: |
@@ -35,21 +37,23 @@ jobs:
       - name: Build the pinned musl desktop and gaming layer
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y cpio zstd
+          sudo apt-get install -y cpio lz4 qemu-system-x86 zstd
           git clone --filter=blob:none --no-checkout https://github.com/softwarecorporation/alpenglow ../alpenglow
           git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
           ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 sh ../alpenglow/scripts/boot-native.sh
-          sh scripts/compose.sh ../alpenglow
+          WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
       - name: Check desktop access without a state disk
         run: |
-          zstd -dc build/initramfs.cpio.zst | docker run --rm -i --network none -w /rootfs alpine:3.24 sh -eu -c '
+          lz4 -dc build/initramfs.cpio.lz4 | docker run --rm -i --network none -w /rootfs alpine:3.24 sh -eu -c '
             cpio -id
             test "$(stat -c %u:%g etc/shadow)" = 0:0
             chroot . /bin/busybox su -s /bin/sh alpenglow -c "
               set -e
               touch /var/cache/alpenglow/shader-test /var/lib/alpenglow/system/settings-test
               test ! -w /var/lib/alpenglow/oil
+              test -x /usr/bin/steamos-session-select
+              flatpak --version
             "
           '
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -57,7 +61,9 @@ jobs:
           name: alpengleam-x86_64
           path: |
             build/vmlinuz
-            build/initramfs.cpio.zst
+            build/initramfs.cpio.lz4
           if-no-files-found: error
           compression-level: 0
-          retention-days: 1
+          retention-days: 3
+      - name: Boot the uploaded pair and switch to an interactive desktop
+        run: python3 -B tests/qemu.py ../alpenglow
