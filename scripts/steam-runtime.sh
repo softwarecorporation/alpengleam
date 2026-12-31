@@ -1,0 +1,41 @@
+#!/bin/sh
+# Optional user Flatpak runtime for the assembled musl desktop in /out.
+set -eu
+umask 022
+loader=/lib/ld-musl-x86_64.so.1
+test -x "/out$loader" || { echo "steam-runtime: missing /out$loader" >&2; exit 1; }
+
+# Keep Alpine's accounts, package DB, privileged helpers and the builder's
+# local trust roots out of the image. Only use files from signed packages.
+stage=$(mktemp -d)
+trap 'rm -rf "$stage"' EXIT
+apk --root "$stage" --initdb --no-cache --no-scripts \
+    --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
+    add flatpak gpgv ca-certificates-bundle >/dev/null
+
+copy_missing() {
+    test -e "/out$2" || test -L "/out$2" || install -D -m "$1" "$stage$2" "/out$2"
+}
+
+# GPGME and D-Bus launch these helpers by name, not through ELF dependencies.
+set -- /usr/bin/flatpak /usr/bin/bwrap /usr/bin/xdg-dbus-proxy \
+    /usr/bin/gpg /usr/bin/gpgv /usr/bin/gpgconf /usr/bin/gpg-connect-agent \
+    /usr/bin/gpg-agent /usr/libexec/keyboxd \
+    /usr/libexec/flatpak-session-helper /usr/libexec/flatpak-portal
+for file do
+    copy_missing 755 "$file"
+    chroot "$stage" "$loader" --list "$file"
+done > "$stage/deps"
+awk -v loader="$loader" '$2 == "=>" && $3 != loader && !seen[$3]++ {print $3}' \
+    "$stage/deps" > "$stage/libs"
+while IFS= read -r lib; do
+    copy_missing 644 "$lib"
+done < "$stage/libs"
+
+copy_missing 644 /usr/share/dbus-1/services/org.freedesktop.Flatpak.service
+copy_missing 644 /usr/share/dbus-1/services/org.freedesktop.portal.Flatpak.service
+copy_missing 644 /etc/ssl/certs/ca-certificates.crt
+cp -Pn "$stage/etc/ssl/cert.pem" /out/etc/ssl/
+
+for file do chroot /out "$loader" --list "$file" >/dev/null; done
+chroot /out /usr/bin/flatpak --version

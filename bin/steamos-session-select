@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+if [ "$#" != 1 ] || [ "$1" != desktop ]; then
+    echo 'Usage: steamos-session-select desktop' >&2
+    exit 2
+fi
+exec dbus-send --session --print-reply --dest=com.steampowered.SteamOSManager1 \
+    /com/steampowered/SteamOSManager1 com.steampowered.SteamOSManager1.SessionManagement1.SwitchToDesktopMode

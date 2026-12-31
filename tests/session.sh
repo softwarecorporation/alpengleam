@@ -33,11 +33,10 @@ if [ "$(id -u)" = 0 ]; then
 fi
 rm "$tmp/bin/id"
 ln -s "$(command -v id)" "$tmp/bin/id"
-reject Usage --native
+reject Usage --native program
+reject Usage desktop extra
+reject Usage kiosk
 reject 'Wayland socket' --check
-grep -F GPU "$tmp/log"
-grep -F gamescope "$tmp/log"
-grep -F flatpak "$tmp/log"
 ln -s /dev/null "$tmp/renderD128"
 ln -s "$(command -v grep)" "$tmp/bin/grep"
 cat > "$tmp/bin/vulkaninfo" <<'SH'
@@ -47,60 +46,73 @@ if [ -f "$XDG_RUNTIME_DIR/drm" ]; then echo 'VK_EXT_physical_device_drm : extens
 SH
 chmod +x "$tmp/bin/vulkaninfo"
 python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/$WAYLAND_DISPLAY"
+cat > "$tmp/bin/foot" <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = --fullscreen
+while [ "$#" -gt 2 ]; do shift; done
+test "$1" = /bin/sh && test "$2" = -i || exit 1
+: > "$XDG_RUNTIME_DIR/desktop"
+SH
+chmod +x "$tmp/bin/foot"
+session --check desktop
+test ! -e "$tmp/desktop"
+session desktop
+test -f "$tmp/desktop"
+rm "$tmp/desktop"
+reject Flatpak steam
+test ! -e "$tmp/desktop"
+session
+test -f "$tmp/desktop"
+rm "$tmp/desktop"
+
+cat > "$tmp/bin/alpengleam-session" <<'SH'
+#!/bin/sh
+set -eu
+test "$1" = gamescope
+: > "$XDG_RUNTIME_DIR/supervised"
+exec "$@"
+SH
 cat > "$tmp/bin/gamescope" <<'SH'
 #!/bin/sh
 set -eu
 : > "$XDG_RUNTIME_DIR/launched"
-test "$1 $2 $3 $4" = '--backend wayland --fullscreen --'
-shift 4
+test "$1 $2 $3 $4 $5" = '--backend wayland --fullscreen --steam --'
+shift 5
 exec "$@"
 SH
-cat > "$tmp/bin/test app" <<'SH'
-#!/bin/sh
-printf '%s\000' "$@" > "$XDG_RUNTIME_DIR/args"
-SH
-chmod +x "$tmp/bin/gamescope" "$tmp/bin/test app"
-reject flatpak
-reject 'Native program' --native missing
-session --check --native 'test app'
-test ! -e "$tmp/launched"
-test ! -e "$tmp/args"
-set -- 'a b' '' '*' "\$(exit 42)" '--check' 'two
-lines'
-printf '%s\000' "$@" > "$tmp/expected"
-session --native 'test app' "$@"
-cmp "$tmp/expected" "$tmp/args"
-test ! -e "$tmp/launched" || { echo 'Gamescope launched on a software-only GPU' >&2; exit 1; }
-rm "$tmp/args"
-touch "$tmp/drm"
-session --native 'test app' "$@"
-cmp "$tmp/expected" "$tmp/args"
-rm "$tmp/launched"
-
 cat > "$tmp/bin/flatpak" <<'SH'
 #!/bin/sh
 case "$*" in
-    'info --show-runtime com.valvesoftware.Steam')
+    '--user info --show-runtime com.valvesoftware.Steam')
         test -f "$XDG_RUNTIME_DIR/app" || exit 1
         echo org.freedesktop.Platform/x86_64/25.08 ;;
-    'info --runtime org.freedesktop.Platform/x86_64/25.08') test -f "$XDG_RUNTIME_DIR/runtime" ;;
-    'run com.valvesoftware.Steam -gamepadui') : > "$XDG_RUNTIME_DIR/steam" ;;
+    '--user info runtime/org.freedesktop.Platform/x86_64/25.08') test -f "$XDG_RUNTIME_DIR/runtime" ;;
+    '--user run --filesystem=/opt/alpengleam:ro --talk-name=com.steampowered.SteamOSManager1 --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin com.valvesoftware.Steam -gamepadui -steamos3')
+        : > "$XDG_RUNTIME_DIR/steam" ;;
     *) exit 1 ;;
 esac
 SH
-chmod +x "$tmp/bin/flatpak"
+chmod +x "$tmp/bin/flatpak" "$tmp/bin/gamescope" "$tmp/bin/alpengleam-session"
 reject com.valvesoftware.Steam --check
 touch "$tmp/app"
-reject org.freedesktop.Platform
+reject org.freedesktop.Platform steam
 touch "$tmp/runtime"
-rm "$tmp/drm"
+unset DBUS_SESSION_BUS_ADDRESS
+reject 'session bus' steam
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/session-bus"
 reject 'Vulkan' --check
-reject 'Vulkan'
+reject 'Vulkan' steam
+session
+test -f "$tmp/desktop"
+rm "$tmp/desktop"
 touch "$tmp/drm"
 session --check
 test ! -e "$tmp/launched"
 test ! -e "$tmp/steam"
 session
+test -f "$tmp/supervised"
 test -f "$tmp/launched"
 test -f "$tmp/steam"
+test ! -e "$tmp/desktop"
 echo 'Session tests passed.'
