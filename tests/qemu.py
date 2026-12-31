@@ -58,17 +58,22 @@ def verify(console, work, desktop, media, screens, password):
                     "grep -q ' /var/lib/alpenglow ' /proc/mounts", "persistent desktop")
     if media == "install":
         console.command("/bin/busybox tar -xf /dev/vda -C /tmp test.gpg repo", "read signed fixture")
+        # Run before adding any game libraries, using only the image's own Vulkan stack.
+        console.command("/bin/busybox tar -xf /dev/vda -C /usr/bin vkcube", "read Vulkan client")
         install = r"""set -eu
 exec > /tmp/fixture.log 2>&1
 flatpak --user remote-add --gpg-import=/tmp/test.gpg offline file:///tmp/repo
 flatpak --user install -y --noninteractive offline org.alpengleam.Switch
+WAYLAND_DEBUG=client vkcube --wsi wayland --width 400 --height 300 --c 60 2>/tmp/cube.log
+test "$(grep -c 'wl_surface.*attach(.*wl_buffer' /tmp/cube.log)" -ge 60
 id -u > "$HOME/installed"
 """
         console.command("printf '%s\\n' " + shlex.quote(install) + " > /tmp/install", "prepare install")
         type_keys(work, "sh /tmp/install\n", reply)
-        console.command("for i in $(/bin/busybox seq 1 60); do test -s /var/lib/alpenglow/files/installed "
+        console.command("for i in $(/bin/busybox seq 1 150); do test -s /var/lib/alpenglow/files/installed "
                         "&& break; sleep 1; done; grep -qx 770 /var/lib/alpenglow/files/installed",
-                        "signed Flatpak install as UID 770")
+                        "signed Flatpak install and Wayland Vulkan rendering as UID 770", 180)
+        print("PASS: vkcube submitted 60 Wayland frames with the image's software Vulkan driver", flush=True)
         return password
 
     launch = r"""set -eu
@@ -207,7 +212,8 @@ def main():
                         try:
                             desktop["screendump"](work)
                             shutil.copyfile(work / "screen.ppm", screens / "failure.ppm")
-                            console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log; "
+                            console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log /tmp/cube.log; "
+                                         "grep -c 'wl_surface.*attach(.*wl_buffer' /tmp/cube.log; "
                                          "ls -l /dev/ntsync /dev/uinput /dev/input/; "
                                          "/bin/busybox ifconfig eth0; /bin/busybox route -n; "
                                          "cat /etc/resolv.conf /proc/sys/net/ipv4/conf/all/rp_filter; "

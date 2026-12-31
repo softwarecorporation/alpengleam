@@ -2,7 +2,7 @@
 # Run in a disposable x86_64 Alpine container. Never export the signing key.
 set -eu
 exec 3>&1 >&2
-apk add --no-cache dbus flatpak gnupg lbreakouthd gcc musl-dev linux-headers
+apk add --no-cache dbus flatpak gnupg lbreakouthd vulkan-tools gcc musl-dev linux-headers
 cd /tmp
 export GNUPGHOME=/tmp/signing
 mkdir -m 700 "$GNUPGHOME"
@@ -62,4 +62,5 @@ cp -R /var/lbreakouthd game/scores
 "$loader" --list /usr/bin/lbreakouthd | awk '$2 == "=>" && $3 ~ /^\/usr\/lib\// {print $3}' | while read -r lib; do
     cp -L "$lib" game/lib/
 done
-tar cf - test.gpg repo game >&3
+cp /usr/bin/vkcube .
+tar cf - test.gpg repo game vkcube >&3
