@@ -2,6 +2,7 @@
 #include <dbus/dbus.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdbool.h>
@@ -146,9 +147,16 @@ static int run(DBusConnection *bus, char **command)
 
 int main(int argc, char **argv)
 {
-    if (argc < 2 || !getuid() || getuid() != geteuid() || getgid() != getegid() ||
+    bool report_switch = argc > 1 && !strcmp(argv[1], "--report-switch");
+    int program = report_switch ? 2 : 1;
+    if (argc <= program || !getuid() || getuid() != geteuid() || getgid() != getegid() ||
         !getenv("DBUS_SESSION_BUS_ADDRESS")) {
-        fputs("Usage: alpengleam-session PROGRAM [ARG ...] as a regular user on a session bus\n", stderr);
+        fputs("Usage: alpengleam-session [--report-switch] PROGRAM [ARG ...] as a regular user on a session bus\n", stderr);
+        return 1;
+    }
+    // The launcher reserves fd 3 for the switch receipt, never for games or the shell.
+    if (report_switch && fcntl(3, F_SETFD, FD_CLOEXEC) < 0) {
+        perror("alpengleam-session: switch receipt");
         return 1;
     }
     signal(SIGCHLD, SIG_DFL);
@@ -171,13 +179,16 @@ int main(int argc, char **argv)
         DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER)
         fputs("alpengleam-session: cannot acquire " SERVICE "\n", stderr);
     else if (!interrupted)
-        result = run(bus, argv + 1);
+        result = run(bus, argv + program);
     dbus_connection_close(bus);
     dbus_connection_unref(bus);
 
     if (interrupted)
         return 128 + interrupted;
     if (result == DESKTOP) {
+        // All game processes have stopped, so this supersedes any client exit code.
+        if (report_switch && dprintf(3, "desktop\n") < 0)
+            return 1;
         // Steam launched from the desktop already has a shell to return to.
         if (getenv("ALPENGLEAM_DESKTOP"))
             return 0;

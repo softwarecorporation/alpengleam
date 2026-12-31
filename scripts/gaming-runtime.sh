@@ -24,6 +24,9 @@ chown -hR 0:0 /out
 chown -hR 770:770 /out/var/cache/alpenglow /out/var/lib/alpenglow/browser \
     /out/var/lib/alpenglow/files /out/var/lib/alpenglow/system
 chmod 700 /out/var/lib/alpenglow/browser
+test -x /out/usr/bin/mktemp || ln -s /bin/busybox /out/usr/bin/mktemp
+probe=$(chroot /out /usr/bin/mktemp /tmp/alpengleam.XXXXXXXX)
+chroot /out /bin/rm "$probe"
 install -m 755 /gleam/bin/alpengleam /out/usr/bin/
 install -D -m 755 /gleam/bin/steamos-session-select /out/opt/alpengleam/steamos-session-select
 ln -s /opt/alpengleam/steamos-session-select /out/usr/bin/steamos-session-select

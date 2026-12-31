@@ -73,16 +73,34 @@ if [ "$check" = yes ]; then
 fi
 if [ "$mode" = steam ]; then
     requested=$#
+    # Gamescope closes extra file descriptors and discards its client's exit
+    # status. Give this launch a private result file in the user's runtime dir.
+    result=$(mktemp "${XDG_RUNTIME_DIR:?}/alpengleam.XXXXXXXX")
+    trap 'rm -f "$result"' EXIT
     # The Steam sandbox has its own /usr. Expose only the read-only selector for
     # clients which call steamos-session-select instead of the D-Bus method.
-    set -- alpengleam-session gamescope --backend wayland --fullscreen --steam -- \
+    # shellcheck disable=SC2016 # The child shell receives the file as $0 and Flatpak as "$@".
+    set -- alpengleam-session --report-switch gamescope --backend wayland --fullscreen --steam -- \
+        /bin/sh -c '"$@"; rc=$?; printf "%s\n" "$rc" > "$0"; exit "$rc"' "$result" \
         flatpak --user run --filesystem=/opt/alpengleam:ro \
         --talk-name=com.steampowered.SteamOSManager1 \
         --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin \
         com.valvesoftware.Steam -gamepadui -steamos3
-    if [ "$requested" != 0 ]; then exec "$@"; fi
+    status=0
+    "$@" 3> "$result" || status=$?
+    IFS= read -r client < "$result" || client=missing
+    rm -f "$result"
+    trap - EXIT
+    # A switched shell's exit status belongs to Desktop, not Steam.
+    if [ "$client" = desktop ]; then exit "$status"; fi
+    if [ "$status" = 0 ]; then
+        case $client in
+            ''|*[!0-9]*) status=1 ;;
+            *) status=$client ;;
+        esac
+    fi
     # Don't let greetd loop on a driver or runtime failure after preflight.
-    if "$@"; then exit 0; fi
+    if [ "$requested" != 0 ] || [ "$status" = 0 ]; then exit "$status"; fi
     echo 'alpengleam: Steam session failed. Opening Desktop.' >&2
 fi
 export ENV=/etc/alpengleam/desktop.sh

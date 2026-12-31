@@ -91,9 +91,9 @@ flatpak --user info "runtime/$runtime"
 id -u > /tmp/first
 cd "$HOME"
 unset ALPENGLEAM_DESKTOP
-exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
+exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alpengleam:ro \
     --talk-name=com.steampowered.SteamOSManager1 \
-    --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin org.alpengleam.Switch"""
+    --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin org.alpengleam.Switch 3> /tmp/session-result"""
     console.command("printf '%s\\n' " + shlex.quote(launch) + " > /tmp/launch", "prepare switch")
     type_keys(work, "cd /tmp\nsh launch\n", reply)
     console.command("for i in $(/bin/busybox seq 1 60); do test -s /tmp/first && break; "
@@ -102,6 +102,7 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
     console.command("for i in $(/bin/busybox seq 1 30); do "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
+    console.command("grep -qx desktop /tmp/session-result", "Desktop switch instead of Steam startup failure")
     console.command("grep -Fxq 'Sandboxed i386 execution passed' /tmp/fixture.log", "32-bit client in Flatpak")
     print("PASS: a static 32-bit x86 client ran inside Flatpak as UID 770", flush=True)
     console.command("grep -Fxq 'NTSYNC and virtual gamepad passed' /tmp/fixture.log", "game devices in Flatpak")

@@ -75,7 +75,7 @@ wait_for() {
 
 start_game() {
     rm -f "$tmp"/*.pid "$tmp/ready" "$tmp/term"
-    scenario=$1 "$session" "$tmp/game" -- 'one * argument' &
+    scenario=$1 "$session" --report-switch "$tmp/game" -- 'one * argument' 3> "$tmp/result" &
     supervisor=$!
     wait_for "$tmp/ready"
 }
@@ -129,6 +129,7 @@ grep -q '^method return' "$tmp/ack" || { echo 'Game did not receive the reply.' 
 test "$(wc -l < "$tmp/ack")" -eq 1
 kill -0 "$unrelated"
 rm "$tmp/desktop"
+grep -qx desktop "$tmp/result"
 
 # A Steam launch from a shell should return to it, not start a second shell.
 export ALPENGLEAM_DESKTOP=1
@@ -140,6 +141,7 @@ for target in desktop plasma plasma-wayland; do
     sh "$selector" "$target"
     wait "$supervisor"
     supervisor=
+    grep -qx desktop "$tmp/result"
     test ! -e "$tmp/desktop"
     test -e "$tmp/term"
     kill -0 "$unrelated"
@@ -152,6 +154,7 @@ wait "$bus" 2>/dev/null || :
 bus=
 if wait "$supervisor"; then exit 1; fi
 supervisor=
+test ! -s "$tmp/result"
 test ! -e "$tmp/desktop"
 test -e "$tmp/term"
 for file in "$tmp"/*.pid; do test ! -d "/proc/$(cat "$file")"; done
