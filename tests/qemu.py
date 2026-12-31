@@ -151,9 +151,9 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
                     "test $frames -gt $((start + 30)) && break; sleep 1; done; "
                     "test $frames -gt $((start + 30))", "continued rendering after Space")
     print("PASS: LBreakoutHD rendered fullscreen at 1280×720 and received keyboard input", flush=True)
-    console.command("readlink /sys/class/net/eth0/device/driver | grep -q '/e1000e$' && "
-                    "grep -qx 2 /proc/sys/net/ipv4/conf/all/rp_filter && "
-                    "/bin/busybox ifconfig eth0 | grep -Fq 'inet addr:10.0.2.15 ' && "
+    console.command("grep -Fxq 'DRIVER=e1000e' /sys/class/net/eth0/device/uevent && "
+                    "grep -qx 2 /proc/sys/net/ipv4/conf/all/rp_filter", "Ethernet driver and reverse-path filtering")
+    console.command("/bin/busybox ifconfig eth0 | grep -Fq 'inet addr:10.0.2.15 ' && "
                     "/bin/busybox route -n | grep -Eq '^0[.]0[.]0[.]0 +10[.]0[.]2[.]2 ' && "
                     "! /bin/busybox route -n | grep -qw 32760 && "
                     "grep -Fxq 'nameserver 10.0.2.3' /etc/resolv.conf", "isolated wired DHCP and resolver")
