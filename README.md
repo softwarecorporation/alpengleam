@@ -65,9 +65,11 @@ curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporati
 python3 -B tests/qemu.py ../alpenglow
 ```
 
-The QEMU test boots the ISO at 1280×720 under BIOS and 1280×800 under UEFI. It checks the display size, types into each shell and verifies that neither boot mounts the attached state disk. It then boots the kernel and initramfs directly, installs a signed test app as the desktop user on a disposable copy of the Alpenglow state partition, renders 60 software Vulkan frames with `vkcube`, and reboots.
+The QEMU test boots the ISO at 1280×720 under BIOS and 1280×800 under UEFI. It checks the display size, types into each shell and verifies that neither boot mounts the attached state disk.
 
-Inside Flatpak, the app exercises a kernel NT semaphore and a virtual gamepad, checks that it cannot read the keyboard, then calls the SteamOS session selector. The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
+Next, the test boots the kernel and initramfs directly with a disposable copy of the Alpenglow state partition. The desktop user installs a signed test app and runs `vkcube` through both Wayland and Xwayland with software Vulkan.
+
+After reboot, the Flatpak app exercises a kernel NT semaphore and a virtual gamepad. It reads the X11 keyboard layout, checks that it cannot read raw keyboard events, then calls the SteamOS session selector. The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It saves the captures in `build/screens/`. The release excludes the test app, signing key, state disk, and game.
 
 To compare boot time, idle interrupts, and wake latency using the same guest, run `python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics`. Add `--accel kvm` if you have access to `/dev/kvm`. Keep KVM and software emulation results separate.
 

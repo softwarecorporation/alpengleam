@@ -2,7 +2,7 @@
 # Run in a disposable x86_64 Alpine container. Never export the signing key.
 set -eu
 exec 3>&1 >&2
-apk add --no-cache dbus flatpak gnupg lbreakouthd vulkan-tools gcc musl-dev linux-headers
+apk add --no-cache dbus flatpak gnupg lbreakouthd vulkan-tools xkbcomp gcc musl-dev linux-headers
 cd /tmp
 export GNUPGHOME=/tmp/signing
 mkdir -m 700 "$GNUPGHOME"
@@ -12,11 +12,14 @@ gpg --batch --export "$key" > test.gpg
 
 # build-export checks for files/ even when exporting usr/ as a runtime.
 mkdir -p runtime/files runtime/usr/bin runtime/usr/lib app/files/bin app/export
-cp -L /bin/busybox /usr/bin/dbus-send runtime/usr/bin/
+cp -L /bin/busybox /usr/bin/dbus-send /usr/bin/xkbcomp runtime/usr/bin/
 ln -s busybox runtime/usr/bin/sh
 loader=/lib/ld-musl-x86_64.so.1
 cp -L "$loader" runtime/usr/lib/
-"$loader" --list /usr/bin/dbus-send | awk '$2 == "=>" {print $3}' | while read -r lib; do
+for binary in /usr/bin/dbus-send /usr/bin/xkbcomp; do
+    "$loader" --list "$binary"
+done > deps
+awk '$2 == "=>" && !seen[$3]++ {print $3}' deps | while read -r lib; do
     cp -L "$lib" runtime/usr/lib/
 done
 cat > runtime/metadata <<'EOF'
@@ -34,6 +37,7 @@ command=switch
 
 [Context]
 devices=all;
+sockets=x11;
 EOF
 # Match Steam's device visibility inside the offline guest, never on the host.
 cc -Os -Wall -Wextra -Werror -o app/files/bin/game-devices /tests/game-devices.c
@@ -47,6 +51,10 @@ for event in /dev/input/event*; do
     test -c "$event" && test ! -r "$event" && test ! -w "$event" || exit 1
 done
 game-devices
+# Read the live server's keymap through Flatpak's X11 socket, not an input device.
+xkbcomp -xkb "$DISPLAY" "$XDG_RUNTIME_DIR/server.xkb"
+busybox grep -q xkb_symbols "$XDG_RUNTIME_DIR/server.xkb"
+echo 'Sandboxed X11 keymap passed'
 exec steamos-session-select desktop
 EOF
 chmod +x app/files/bin/switch

@@ -62,18 +62,21 @@ def verify(console, work, desktop, media, screens, password):
         console.command("/bin/busybox tar -xf /dev/vda -C /usr/bin vkcube", "read Vulkan client")
         install = r"""set -eu
 exec > /tmp/fixture.log 2>&1
+trap 'echo "$?" > /tmp/install-status' EXIT
 flatpak --user remote-add --gpg-import=/tmp/test.gpg offline file:///tmp/repo
 flatpak --user install -y --noninteractive offline org.alpengleam.Switch
 WAYLAND_DEBUG=client vkcube --wsi wayland --width 400 --height 300 --c 60 2>/tmp/cube.log
 test "$(grep -c 'wl_surface.*attach(.*wl_buffer' /tmp/cube.log)" -ge 60
+vkcube --wsi xcb --width 400 --height 300 --c 60
 id -u > "$HOME/installed"
 """
         console.command("printf '%s\\n' " + shlex.quote(install) + " > /tmp/install", "prepare install")
         type_keys(work, "sh /tmp/install\n", reply)
-        console.command("for i in $(/bin/busybox seq 1 150); do test -s /var/lib/alpenglow/files/installed "
-                        "&& break; sleep 1; done; grep -qx 770 /var/lib/alpenglow/files/installed",
-                        "signed Flatpak install and Wayland Vulkan rendering as UID 770", 180)
-        print("PASS: vkcube submitted 60 Wayland frames with the image's software Vulkan driver", flush=True)
+        console.command("for i in $(/bin/busybox seq 1 150); do test -s /tmp/install-status "
+                        "&& break; sleep 1; done; grep -qx 0 /tmp/install-status "
+                        "&& grep -qx 770 /var/lib/alpenglow/files/installed",
+                        "signed Flatpak install and Wayland and X11 Vulkan rendering as UID 770", 180)
+        print("PASS: vkcube rendered with software Vulkan through Wayland and Xwayland", flush=True)
         return password
 
     launch = r"""set -eu
@@ -101,6 +104,8 @@ exec alpengleam-session flatpak --user run --filesystem=/opt/alpengleam:ro \
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
     console.command("grep -Fxq 'NTSYNC and virtual gamepad passed' /tmp/fixture.log", "game devices in Flatpak")
     print("PASS: sandboxed user exercised NTSYNC and gamepad press/release without keyboard access", flush=True)
+    console.command("grep -Fxq 'Sandboxed X11 keymap passed' /tmp/fixture.log", "X11 inside Flatpak")
+    print("PASS: sandboxed client read the Xwayland keyboard map", flush=True)
     # The first terminal is still waiting in /tmp. Only the new one is in HOME.
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
