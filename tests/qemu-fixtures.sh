@@ -10,7 +10,8 @@ gpg --batch --pinentry-mode loopback --passphrase '' --quick-gen-key 'Alpengleam
 key=$(gpg --batch --with-colons --list-keys | awk -F: '$1 == "fpr" { print $10; exit }')
 gpg --batch --export "$key" > test.gpg
 
-mkdir -p runtime/usr/bin runtime/usr/lib app/files/bin app/export
+# build-export checks for files/ even when exporting usr/ as a runtime.
+mkdir -p runtime/files runtime/usr/bin runtime/usr/lib app/files/bin app/export
 cp -L /bin/busybox /usr/bin/dbus-send runtime/usr/bin/
 ln -s busybox runtime/usr/bin/sh
 loader=/lib/ld-musl-x86_64.so.1
