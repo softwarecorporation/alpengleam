@@ -223,10 +223,10 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "closed")) screen = CLOSED;
     else return ERROR;
 
-    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD) || !TTF_Init()) goto error;
     SDL_Window *window = SDL_CreateWindow("Alpengleam", 1280, 720, SDL_WINDOW_FULLSCREEN);
-    if (!window || !(renderer = SDL_CreateRenderer(window, "software"))) goto error;
+    // Wayland needs a texture-backed window even on a software-rendered GPU.
+    if (!window || !(renderer = SDL_CreateRenderer(window, NULL))) goto error;
     if (!SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX)) goto error;
     regular = TTF_OpenFont("/usr/share/fonts/dejavu/DejaVuSans.ttf", 24);
     bold = TTF_OpenFont("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", 54);

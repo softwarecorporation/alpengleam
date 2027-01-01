@@ -5,6 +5,9 @@ umask 022
 loader=/lib/ld-musl-x86_64.so.1
 test -x "/out$loader" || { echo "steam-runtime: missing /out$loader" >&2; exit 1; }
 
+# OSTree unpacks compressed Flathub deltas into anonymous files here.
+install -d -m 1777 /out/var/tmp
+
 # Ship the trust root, not Steam. Flatpak reads the same pinned repository
 # metadata for the app and its runtime after the player chooses Install.
 data=/out/usr/share/alpengleam
