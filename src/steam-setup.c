@@ -75,7 +75,10 @@ static void draw(enum screen screen, int focus, const char *progress)
     case RETRY: body = "Try again or open Desktop to check your setup\nwith alpengleam --check steam."; break;
     default: body = "Return to Game Mode or open a Desktop shell.";
     }
+    // Only crop the scenery. Keep the controls and pointer coordinates in view.
+    SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_OVERSCAN);
     landscape();
+    SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     text(bold, 24, white, (SDL_FRect){88, 58, 0, 0}, "Alpengleam");
     text(bold, 54, white, (SDL_FRect){86, 188, 0, 0}, titles[screen]);
     text(regular, 24, mist, (SDL_FRect){88, 278, 0, 0}, body);
@@ -238,7 +241,6 @@ int main(int argc, char **argv)
     SDL_Window *window = SDL_CreateWindow("Alpengleam", 1280, 720, SDL_WINDOW_FULLSCREEN);
     // Wayland needs a texture-backed window even on a software-rendered GPU.
     if (!window || !(renderer = SDL_CreateRenderer(window, NULL))) goto error;
-    if (!SDL_SetRenderLogicalPresentation(renderer, 1280, 720, SDL_LOGICAL_PRESENTATION_LETTERBOX)) goto error;
     regular = TTF_OpenFont("/usr/share/fonts/dejavu/DejaVuSans.ttf", 24);
     bold = TTF_OpenFont("/usr/share/fonts/dejavu/DejaVuSans-Bold.ttf", 54);
     if (!regular || !bold) goto error;
