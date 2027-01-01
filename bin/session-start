@@ -2,6 +2,14 @@
 set -eu
 
 export XDG_RUNTIME_DIR=/run/user/770
+wait_socket() {
+    for _ in $(/bin/busybox seq 1 50); do
+        if [ -S "$XDG_RUNTIME_DIR/$1" ]; then return; fi
+        sleep 0.1
+    done
+    echo "alpengleam: timed out waiting for $1" >&2
+}
+
 case "$(id -u):${1-}" in
     0:--prepare)
         # dinit prepares the private directory before greetd drops privileges.
@@ -9,6 +17,19 @@ case "$(id -u):${1-}" in
         chmod 700 "$XDG_RUNTIME_DIR"
         chown 770:770 "$XDG_RUNTIME_DIR"
         exit 0 ;;
+    770:--session)
+        shift
+        if [ ! -x /usr/bin/pipewire-pulse ]; then exec alpengleam "$@"; fi
+        # Start once on the user's bus. A game-to-shell switch keeps the same
+        # sound server, and Flatpak can bind the socket before Steam starts.
+        pipewire & core=$!
+        wait_socket pipewire-0
+        wireplumber & policy=$!
+        pipewire-pulse & pulse=$!
+        trap 'kill "$pulse" "$policy" "$core" 2>/dev/null || :; wait' EXIT
+        wait_socket pulse/native
+        alpengleam "$@"
+        exit ;;
     770:) ;;
     *) exit 1 ;;
 esac
@@ -29,8 +50,10 @@ if [ -e /sys/bus/virtio/drivers/virtio_gpu ]; then
     done
 fi
 IFS= read -r cmdline < /proc/cmdline
+if ! grep -q ' /var/lib/alpenglow ' /proc/mounts; then export ALPENGLEAM_LIVE=1; fi
 case " $cmdline " in
     *' alpengleam.session=desktop '*) set -- desktop ;;
     *) set -- ;;
 esac
-exec cage -- dbus-run-session -- alpengleam "$@"
+# Let Cage own decorations so fullscreen SDL clients don't remap via libdecor.
+exec cage -d -- dbus-run-session -- "$0" --session "$@"

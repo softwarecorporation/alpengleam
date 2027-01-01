@@ -1,8 +1,11 @@
 #!/bin/sh
 # Run inside the same Alpine release as the Alpenglow hardware desktop.
 set -eu
-apk add --no-cache cpio lz4 gamescope xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast \
-    mesa-dri-gallium vulkan-tools foot ncurses-terminfo dbus dbus-dev build-base curl meson \
+# Build against Gamescope's pinned wlroots before installing Cage's system headers.
+apk add --no-cache curl >/dev/null
+sh /gleam/scripts/gamescope.sh
+apk add --no-cache cpio lz4 xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast \
+    mesa-dri-gallium vulkan-tools foot ncurses-terminfo dbus dbus-dev build-base meson \
     wayland-dev wayland-protocols wlroots0.20-dev libxkbcommon-dev >/dev/null
 
 # Alpine 3.24 ships Cage 0.3.0, which can give an unmapped fullscreen client a 1×1 surface.
@@ -33,6 +36,7 @@ ln -s /opt/alpengleam/steamos-session-select /out/usr/bin/steamos-session-select
 install -m 755 /gleam/bin/session-start /out/usr/local/bin/alpenglow-session-start
 install -D -m 644 /gleam/bin/desktop.sh /out/etc/alpengleam/desktop.sh
 install -D -m 644 /tmp/cage/LICENSE /out/usr/share/licenses/cage/LICENSE
+cp -R /usr/share/licenses/gamescope /out/usr/share/licenses/
 install -D -m 644 /usr/share/terminfo/f/foot /out/usr/share/terminfo/f/foot
 # Foot uses xkbcommon's C.UTF-8 Compose table for dead keys under Wayland.
 for file in locale.alias compose.dir en_US.UTF-8/Compose; do
@@ -45,6 +49,8 @@ mkdir -p /out/etc/udev/rules.d
 cat > /out/etc/udev/rules.d/71-alpengleam.rules <<'EOF'
 SUBSYSTEM=="drm", KERNEL=="renderD*", GROUP="alpenglow", MODE="0660"
 SUBSYSTEM=="input", ENV{ID_INPUT_JOYSTICK}=="1", GROUP="alpenglow", MODE="0660"
+# Grant playback and mixer access, not PCM microphone capture.
+SUBSYSTEM=="sound", KERNEL=="controlC*|pcmC*D*p", GROUP="alpenglow", MODE="0660"
 # Steam Input creates virtual gamepads. Do not grant the session the input group.
 SUBSYSTEM=="misc", KERNEL=="uinput", GROUP="alpenglow", MODE="0660"
 EOF
@@ -61,6 +67,13 @@ set -- /usr/bin/cage /usr/bin/foot /usr/bin/dbus-run-session /usr/bin/dbus-send 
     /usr/bin/gamescope* /usr/bin/Xwayland /usr/bin/xkbcomp /usr/lib/libSDL3.so.0 \
     /usr/lib/libVkLayer_FROG_gamescope*.so /usr/lib/libvulkan_radeon.so \
     /usr/bin/vulkaninfo /usr/lib/libvulkan_lvp.so
+if [ "${WITH_FLATPAK:-0}" = 1 ]; then
+    apk add --no-cache sdl3-dev sdl3_ttf-dev >/dev/null
+    # shellcheck disable=SC2046 # pkg-config supplies separate compiler and linker flags.
+    cc -Os -Wall -Wextra -Werror -s /gleam/src/steam-setup.c -o /usr/bin/alpengleam-setup $(pkg-config --cflags --libs sdl3 sdl3-ttf)
+    for face in DejaVuSans DejaVuSans-Bold; do test -s "/out/usr/share/fonts/dejavu/$face.ttf"; done
+    set -- "$@" /usr/bin/alpengleam-setup
+fi
 for file do
     cp -L "$file" "/out$file"
     "$loader" --list "$file"
@@ -72,6 +85,7 @@ done < /tmp/libs
 for file do chroot /out "$loader" --list "$file" >/dev/null; done
 chroot /out /usr/bin/gamescope --help > /tmp/help 2>&1 || { cat /tmp/help >&2; exit 1; }
 grep -q 'wayland => use Wayland backend' /tmp/help
+grep -q 'sdl => use SDL backend' /tmp/help
 
 if [ "${WITH_FLATPAK:-0}" = 1 ]; then sh /gleam/scripts/steam-runtime.sh; fi
 # Verify the inherited seat, account and boot graph before dropping the two unused GUI clients.

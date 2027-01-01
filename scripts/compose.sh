@@ -8,8 +8,13 @@ native=$base/build/native
 test -x "$native/rootfs/usr/bin/alpenglowed"
 test -f "$native/rootfs/usr/lib/libvulkan_intel.so"
 test -s "$native/vmlinuz"
+with_flatpak=${WITH_FLATPAK:-1}
+case $with_flatpak in
+    0|1) ;;
+    *) echo 'WITH_FLATPAK must be 1 (Steam) or 0 (shell only).' >&2; exit 1 ;;
+esac
 mkdir -p "$here/build"
-docker run --rm --platform linux/amd64 -e WITH_FLATPAK="${WITH_FLATPAK:-0}" \
+docker run --rm --platform linux/amd64 -e WITH_FLATPAK="$with_flatpak" \
     -v "$native/rootfs:/base:ro" -v "$here/bin:/gleam/bin:ro" -v "$here/src:/gleam/src:ro" \
     -v "$here/scripts:/gleam/scripts:ro" -v "$here/tests:/gleam/tests:ro" \
     -v "$base/scripts:/src/scripts:ro" -v "$base/editions.toml:/src/editions.toml:ro" \
