@@ -1,0 +1,63 @@
+--- a/src/rendervulkan.cpp
++++ b/src/rendervulkan.cpp
+@@ -126,0 +127 @@ VulkanOutput_t g_output;
++static bool g_bUsePresentWait = false;
+@@ -523,0 +525,7 @@ bool CVulkanDevice::createDevice()
++		VkPhysicalDevicePresentWaitFeaturesKHR presentWait = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_WAIT_FEATURES_KHR,
++		};
++		VkPhysicalDevicePresentIdFeaturesKHR presentId = {
++			.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRESENT_ID_FEATURES_KHR,
++			.pNext = &presentWait,
++		};
+@@ -525,0 +534 @@ bool CVulkanDevice::createDevice()
++			.pNext = &presentId,
+@@ -532,0 +542 @@ bool CVulkanDevice::createDevice()
++		g_bUsePresentWait = GetBackend()->UsesVulkanSwapchain() && presentId.presentId && presentWait.presentWait;
+@@ -576,2 +586,7 @@ bool CVulkanDevice::createDevice()
+-		enabledExtensions.push_back( VK_KHR_PRESENT_ID_EXTENSION_NAME );
+-		enabledExtensions.push_back( VK_KHR_PRESENT_WAIT_EXTENSION_NAME );
++		if ( g_bUsePresentWait )
++		{
++			enabledExtensions.push_back( VK_KHR_PRESENT_ID_EXTENSION_NAME );
++			enabledExtensions.push_back( VK_KHR_PRESENT_WAIT_EXTENSION_NAME );
++		}
++		else
++			vk_log.infof( "No present wait support; using FIFO and the vblank timer" );
+@@ -652 +667 @@ bool CVulkanDevice::createDevice()
+-		.pNext = &presentIdFeatures,
++		.pNext = g_bUsePresentWait ? static_cast<void *>( &presentIdFeatures ) : &features13,
+@@ -2145 +2160,3 @@ bool CVulkanTexture::BInit( uint32_t width, uint32_t h
+-	if ( flags.bFlippable == true )
++	// A nested software swapchain composites these textures locally. Its
++	// backend still tracks buffer releases, but never scans out a DMA-BUF.
++	if ( flags.bFlippable && ( g_device.drmRenderFd() >= 0 || !GetBackend()->UsesVulkanSwapchain() ) )
+@@ -3183 +3200 @@ void vulkan_present_to_window( void )
+-		.pNext = &presentIdInfo,
++		.pNext = g_bUsePresentWait ? &presentIdInfo : nullptr,
+@@ -3189 +3206,3 @@ void vulkan_present_to_window( void )
+-	if ( g_device.vk.QueuePresentKHR( g_device.queue(), &presentInfo ) == VK_SUCCESS )
++	if ( g_device.vk.QueuePresentKHR( g_device.queue(), &presentInfo ) != VK_SUCCESS )
++		vulkan_remake_swapchain();
++	else if ( g_bUsePresentWait )
+@@ -3194,2 +3212,0 @@ void vulkan_present_to_window( void )
+-	else
+-		vulkan_remake_swapchain();
+@@ -3767 +3784 @@ bool vulkan_init( VkInstance instance, VkSurfaceKHR su
+-	if ( GetBackend()->UsesVulkanSwapchain() )
++	if ( g_bUsePresentWait )
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1874 +1874,4 @@ import_commit (
+-	s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );
++	// A DMA-BUF import aliases the client's storage. A wl_shm upload is a
++	// snapshot: the same buffer can hold a different frame on the next commit.
++	if ( dmabuf.n_planes )
++		s_BufferMemos.MemoizeBuffer( buf, std::move( pOwnedTexture ) );
+@@ -8731,0 +8735,6 @@ void update_wayland_res(const std::shared_ptr<CommitDo
++		else if ( !newCommit->vulkanTex->dmabuf().n_planes )
++		{
++			// vulkan_create_texture_from_wlr_buffer waited for the SHM copy.
++			// Local textures on software Vulkan have no DMA-BUF fence to export.
++			bKnownReady = true;
++		}

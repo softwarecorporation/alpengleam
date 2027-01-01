@@ -95,8 +95,8 @@ SH
 cat > "$tmp/bin/gamescope" <<'SH'
 #!/bin/sh
 set -eu
-: > "$XDG_RUNTIME_DIR/launched"
-test "$1 $2 $3 $4 $5" = '--backend wayland --fullscreen --steam --'
+test "$1 $3 $4 $5" = '--backend --fullscreen --steam --'
+echo "$2" > "$XDG_RUNTIME_DIR/launched"
 if [ -e "$XDG_RUNTIME_DIR/fail-start" ]; then exit 22; fi
 shift 5
 if [ -e "$XDG_RUNTIME_DIR/mask-result" ]; then "$@" || :; exit 0; fi
@@ -133,9 +133,9 @@ touch "$tmp/compat"
 unset DBUS_SESSION_BUS_ADDRESS
 reject 'session bus' steam
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/session-bus"
-unset DISPLAY
-reject Xwayland --check
-export DISPLAY=:0
+mv "$tmp/bin/gamescope" "$tmp/bin/disabled"
+reject Gamescope --check
+mv "$tmp/bin/disabled" "$tmp/bin/gamescope"
 
 # A missing Pulse server makes the 32-bit Steam client abort before sign-in.
 reject PulseAudio --check steam
@@ -154,8 +154,8 @@ touch "$tmp/consent"
 session
 test "$(head -1 "$tmp/setup")" = install
 test -f "$tmp/steam" && test -f "$tmp/supervised"
-test ! -e "$tmp/launched"
-rm "$tmp/consent" "$tmp/steam" "$tmp/setup" "$tmp/supervised"
+grep -qx sdl "$tmp/launched"
+rm "$tmp/consent" "$tmp/steam" "$tmp/setup" "$tmp/supervised" "$tmp/launched"
 rm -f "$tmp/desktop"
 session --check steam
 test ! -e "$tmp/setup" && test ! -e "$tmp/steam"
@@ -170,7 +170,7 @@ test ! -e "$tmp/launched"
 test ! -e "$tmp/steam"
 session steam
 test -f "$tmp/supervised"
-test -f "$tmp/launched"
+grep -qx wayland "$tmp/launched"
 test -f "$tmp/steam"
 test ! -e "$tmp/desktop"
 

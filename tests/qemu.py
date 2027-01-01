@@ -159,7 +159,8 @@ flatpak --user info "runtime/$runtime"
 id -u > /tmp/first
 cd "$HOME"
 unset ALPENGLEAM_DESKTOP
-exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alpengleam:ro \
+exec alpengleam-session --report-switch gamescope --backend sdl --fullscreen --steam -- \
+    flatpak --user run --filesystem=/opt/alpengleam:ro \
     --talk-name=com.steampowered.SteamOSManager1 \
     --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin org.alpengleam.Switch 3> /tmp/session-result"""
     console.command("printf '%s\\n' " + shlex.quote(launch) + " > /tmp/launch", "prepare switch")
@@ -167,9 +168,10 @@ exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alp
     console.command("for i in $(/bin/busybox seq 1 60); do test -s /tmp/first && break; "
                     "sleep 1; done; grep -qx 770 /tmp/first", "saved app, runtime and user file after reboot")
     print("PASS: user data and the signed Flatpak survived reboot without its installation source", flush=True)
-    console.command("for i in $(/bin/busybox seq 1 30); do "
+    console.command("for i in $(/bin/busybox seq 1 60); do "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
-                    "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
+                    "test $(/bin/busybox pidof foot | wc -w) = 2 && ! /bin/busybox pidof gamescope && sleep 2",
+                    "Switch to Desktop from Gamescope")
     console.command("grep -qx desktop /tmp/session-result", "Desktop switch instead of Steam startup failure")
     console.command("grep -Fxq 'Sandboxed i386 futex passed' /tmp/fixture.log", "32-bit futex in Flatpak")
     print("PASS: a 32-bit Flatpak client used Steam's legacy futex wake as UID 770", flush=True)

@@ -1,8 +1,11 @@
 #!/bin/sh
 # Run inside the same Alpine release as the Alpenglow hardware desktop.
 set -eu
-apk add --no-cache cpio lz4 gamescope xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast \
-    mesa-dri-gallium vulkan-tools foot ncurses-terminfo dbus dbus-dev build-base curl meson \
+# Build against Gamescope's pinned wlroots before installing Cage's system headers.
+apk add --no-cache curl >/dev/null
+sh /gleam/scripts/gamescope.sh
+apk add --no-cache cpio lz4 xwayland xkbcomp mesa-vulkan-ati mesa-vulkan-swrast \
+    mesa-dri-gallium vulkan-tools foot ncurses-terminfo dbus dbus-dev build-base meson \
     wayland-dev wayland-protocols wlroots0.20-dev libxkbcommon-dev >/dev/null
 
 # Alpine 3.24 ships Cage 0.3.0, which can give an unmapped fullscreen client a 1×1 surface.
@@ -33,6 +36,7 @@ ln -s /opt/alpengleam/steamos-session-select /out/usr/bin/steamos-session-select
 install -m 755 /gleam/bin/session-start /out/usr/local/bin/alpenglow-session-start
 install -D -m 644 /gleam/bin/desktop.sh /out/etc/alpengleam/desktop.sh
 install -D -m 644 /tmp/cage/LICENSE /out/usr/share/licenses/cage/LICENSE
+cp -R /usr/share/licenses/gamescope /out/usr/share/licenses/
 install -D -m 644 /usr/share/terminfo/f/foot /out/usr/share/terminfo/f/foot
 # Foot uses xkbcommon's C.UTF-8 Compose table for dead keys under Wayland.
 for file in locale.alias compose.dir en_US.UTF-8/Compose; do
@@ -81,6 +85,7 @@ done < /tmp/libs
 for file do chroot /out "$loader" --list "$file" >/dev/null; done
 chroot /out /usr/bin/gamescope --help > /tmp/help 2>&1 || { cat /tmp/help >&2; exit 1; }
 grep -q 'wayland => use Wayland backend' /tmp/help
+grep -q 'sdl => use SDL backend' /tmp/help
 
 if [ "${WITH_FLATPAK:-0}" = 1 ]; then sh /gleam/scripts/steam-runtime.sh; fi
 # Verify the inherited seat, account and boot graph before dropping the two unused GUI clients.
