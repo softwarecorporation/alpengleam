@@ -14,10 +14,18 @@ from PIL import Image, ImageOps
 from qemu import qmp, type_keys, visible_setup
 
 
-def screen(work, desktop):
+def screen(work, desktop, region=None):
     desktop["screendump"](work)
+    image, left, top = "screen.ppm", 0, 0
+    if region:
+        # The contrast of the page behind the menu changes sparse OCR results.
+        image, left, top = "menu.ppm", region[0], region[1]
+        with Image.open(work / "screen.ppm") as frame:
+            if frame.size != (1280, 720):
+                raise RuntimeError("Unexpected Steam menu resolution")
+            frame.crop(region).save(work / image)
     data = subprocess.check_output(
-        ["tesseract", "screen.ppm", "stdout", "-l", "eng", "--psm", "11", "tsv"],
+        ["tesseract", image, "stdout", "-l", "eng", "--psm", "11", "tsv"],
         text=True, cwd=work, timeout=15, stderr=subprocess.DEVNULL,
     )
     words = []
@@ -25,29 +33,40 @@ def screen(work, desktop):
         row = line.split("\t")
         if len(row) == 12 and row[0] == "5":
             x, y, w, h = map(int, row[6:10])
-            words.append((row[11].lower(), x + w // 2, y + h // 2))
+            words.append((row[11].lower(), left + x + w // 2, top + y + h // 2))
     return words
 
 
-def menu_item(work, desktop, label):
+def menu_item(work, desktop, label, region):
     # Click only a recognized Steam menu item. Never advance onboarding or sign in.
+    if label == "power":
+        landmarks = {"accessibility": 338, "about": 383}
+        target_x, target_y = 82, 429
+    elif label == "switch to desktop":
+        landmarks = {"power": 221, "restart": 361}
+        target_x, target_y = 620, 411
+    else:
+        raise ValueError("Not a Desktop switch action")
+    parts = label.split()
     deadline = time.monotonic() + 30
     previous = None
+    seen = set()
     while time.monotonic() < deadline:
-        words = screen(work, desktop)
+        words = screen(work, desktop, region)
+        seen.update(w for w, _, _ in words if w in landmarks or w in parts)
         found = None
-        for index, (word, x, y) in enumerate(words):
-            if word != label.split()[0]:
-                continue
-            item = words[index:index + len(label.split())]
-            if " ".join(w for w, _, _ in item) == label and all(abs(yy - y) < 15 for _, _, yy in item):
-                found = item[-1][1:]
-                break
+        # The label alone can appear outside its menu. Require another row
+        # from that same menu and a stable target in the expected position.
+        if any(w in landmarks and abs(y - landmarks[w]) < 15 for w, _, y in words):
+            # Tesseract sometimes reads the sidebar's power icon as a letter.
+            row = [(w, x, y) for w, x, y in words if x >= 50 and abs(y - target_y) < 15]
+            if [w for w, _, _ in row] == parts and abs(row[-1][1] - target_x) < 30:
+                found = row[-1][1:]
         if found and found == previous:
             return found
         previous = found
         time.sleep(1)
-    raise RuntimeError(f"Steam menu did not show {label!r}")
+    raise RuntimeError(f"Steam menu did not show {label!r}; recognized menu labels: {sorted(seen)}")
 
 
 def desktop_confirmation(work, desktop, screens):
@@ -97,12 +116,15 @@ def wait_for_steam(console, work, desktop, timeout):
                                        "downloading", "verifying", "extracting", "missing permissions", "welcome",
                                        "language", "sign in", "qr code", "account name", "password", "menu", "select")
                    if label in words]
+        # Require the menu hint on two successive sign-in frames before sending Ctrl+1.
+        stable = markers == last
         if markers != last:
             print("Screen:", ", ".join(markers) or "transition")
             last = markers
         if any(label in markers for label in failures):
             raise RuntimeError("Steam installation or startup failed")
-        if "sign in" in markers and any(label in markers for label in ("qr code", "account name", "password")):
+        if stable and "menu" in markers and "sign in" in markers and any(
+                label in markers for label in ("qr code", "account name", "password")):
             console.command("! /bin/busybox pidof foot && ! /bin/busybox pidof alpengleam-setup && "
                             "/bin/busybox pidof gamescope && /bin/busybox pidof steamwebhelper && "
                             "for pid in $(/bin/busybox pidof steam); do "
@@ -145,16 +167,13 @@ def verify(console, work, desktop, screens, password, height):
     print("PASS: second boot returned to Steam without input in the graphical session")
     qmp(work, [{"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": key}
         for key in ("ctrl", "1")], "hold-time": 100}}], reply)
-    power = menu_item(work, desktop, "power")
-    if power[0] > 230:
-        raise RuntimeError("Power is not in the Steam sidebar")
+    power = menu_item(work, desktop, "power", (0, 0, 228, 720))
     click(work, desktop, power)
-    switch = menu_item(work, desktop, "switch to desktop")
+    panel = (480, 190, 800, 490)
+    switch = menu_item(work, desktop, "switch to desktop", panel)
     # Keep only the menu, not any underlying login details or QR code.
     with Image.open(work / "screen.ppm") as frame:
-        if frame.size != (1280, 720) or not (590 < switch[0] < 650 and 395 < switch[1] < 425):
-            raise RuntimeError("Unexpected Power menu position")
-        frame.crop((480, 190, 800, 490)).save(screens / "switch.png")
+        frame.crop(panel).save(screens / "switch.png")
     click(work, desktop, switch)
     click(work, desktop, desktop_confirmation(work, desktop, screens))
     console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof foot && break; sleep 1; done; "
