@@ -4,6 +4,7 @@ set -eu
 tmp=$(mktemp -d /tmp/alpengleam.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 export XDG_RUNTIME_DIR="$tmp" WAYLAND_DISPLAY=wayland-test
+unset DISPLAY ALPENGLEAM_DESKTOP
 mkdir "$tmp/bin"
 # Redirect only the device directory, without a production GPU check override.
 sed "s|/dev/dri/|$tmp/|g" "$(dirname "$0")/../bin/alpengleam" > "$tmp/session"
@@ -73,13 +74,23 @@ cat > "$tmp/bin/alpengleam-session" <<'SH'
 #!/bin/sh
 set -eu
 if [ "$1" = --report-switch ]; then shift; fi
-test "$1" = gamescope
 : > "$XDG_RUNTIME_DIR/supervised"
 if [ -e "$XDG_RUNTIME_DIR/switch" ]; then
     echo desktop >&3
     exec alpengleam desktop
 fi
 exec "$@"
+SH
+cat > "$tmp/bin/alpengleam-setup" <<'SH'
+#!/bin/sh
+set -eu
+echo "$1" >> "$XDG_RUNTIME_DIR/setup"
+if [ "$1" = install ] && [ -e "$XDG_RUNTIME_DIR/consent" ]; then
+    : > "$XDG_RUNTIME_DIR/app"
+    : > "$XDG_RUNTIME_DIR/runtime"
+    exit 0
+fi
+exit 2
 SH
 cat > "$tmp/bin/gamescope" <<'SH'
 #!/bin/sh
@@ -98,31 +109,56 @@ case "$*" in
         test -f "$XDG_RUNTIME_DIR/app" || exit 1
         echo org.freedesktop.Platform/x86_64/25.08 ;;
     '--user info runtime/org.freedesktop.Platform/x86_64/25.08') test -f "$XDG_RUNTIME_DIR/runtime" ;;
+    '--user info runtime/org.freedesktop.Platform.Compat.i386/x86_64/25.08') test -f "$XDG_RUNTIME_DIR/compat" ;;
     '--user run --filesystem=/opt/alpengleam:ro --talk-name=com.steampowered.SteamOSManager1 --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin com.valvesoftware.Steam -gamepadui -steamos3')
         : > "$XDG_RUNTIME_DIR/steam"
         if [ -e "$XDG_RUNTIME_DIR/fail-client" ]; then exit 37; fi ;;
     *) exit 1 ;;
 esac
 SH
-chmod +x "$tmp/bin/flatpak" "$tmp/bin/gamescope" "$tmp/bin/alpengleam-session"
+chmod +x "$tmp/bin/flatpak" "$tmp/bin/gamescope" "$tmp/bin/alpengleam-session" "$tmp/bin/alpengleam-setup"
 ln -s "$tmp/session" "$tmp/bin/alpengleam"
+export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/session-bus" DISPLAY=:0
 reject com.valvesoftware.Steam --check
+test ! -e "$tmp/setup"
+session
+test "$(cat "$tmp/setup")" = install
+test -f "$tmp/desktop" && test ! -e "$tmp/steam"
+rm "$tmp/desktop" "$tmp/setup"
 touch "$tmp/app"
-reject org.freedesktop.Platform steam
+reject org.freedesktop.Platform --check steam
 touch "$tmp/runtime"
+reject Compat.i386 --check steam
+touch "$tmp/compat"
 unset DBUS_SESSION_BUS_ADDRESS
 reject 'session bus' steam
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$tmp/session-bus"
-reject 'Vulkan' --check
-reject 'Vulkan' steam
+unset DISPLAY
+reject Xwayland --check
+export DISPLAY=:0
+
+# Installing from the boot prompt should start the client in the same session,
+# even on a 2D QEMU GPU. Never report a shell as a successful Steam launch.
+rm "$tmp/app" "$tmp/runtime"
+touch "$tmp/consent"
 session
-test -f "$tmp/desktop"
-rm "$tmp/desktop"
+test "$(head -1 "$tmp/setup")" = install
+test -f "$tmp/steam" && test -f "$tmp/supervised"
+test ! -e "$tmp/launched"
+rm "$tmp/consent" "$tmp/steam" "$tmp/setup" "$tmp/supervised"
+rm -f "$tmp/desktop"
+session --check steam
+test ! -e "$tmp/setup" && test ! -e "$tmp/steam"
+touch "$tmp/switch"
+if session; then exit 1; else test "$?" = 23; fi
+test "$(wc -l < "$tmp/desktop")" -eq 1
+test ! -e "$tmp/setup"
+rm "$tmp/switch" "$tmp/desktop"
 touch "$tmp/drm"
 session --check
 test ! -e "$tmp/launched"
 test ! -e "$tmp/steam"
-session
+session steam
 test -f "$tmp/supervised"
 test -f "$tmp/launched"
 test -f "$tmp/steam"
@@ -133,8 +169,9 @@ touch "$tmp/fail-start"
 if session steam; then exit 1; else test "$?" = 22; fi
 test ! -e "$tmp/desktop"
 session
+test "$(cat "$tmp/setup")" = retry
 test -f "$tmp/desktop"
-rm "$tmp/fail-start" "$tmp/desktop"
+rm "$tmp/fail-start" "$tmp/desktop" "$tmp/setup"
 
 # Closing the switched shell must not start a second Desktop session.
 touch "$tmp/switch"
@@ -149,6 +186,7 @@ touch "$tmp/mask-result"
 if session steam; then exit 1; else test "$?" = 37; fi
 test ! -e "$tmp/desktop"
 session
+test "$(cat "$tmp/setup")" = retry
 test "$(wc -l < "$tmp/desktop")" -eq 1
 for result in "$tmp"/alpengleam.*; do test ! -e "$result"; done
 echo 'Session tests passed.'

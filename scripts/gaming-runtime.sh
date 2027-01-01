@@ -61,6 +61,13 @@ set -- /usr/bin/cage /usr/bin/foot /usr/bin/dbus-run-session /usr/bin/dbus-send 
     /usr/bin/gamescope* /usr/bin/Xwayland /usr/bin/xkbcomp /usr/lib/libSDL3.so.0 \
     /usr/lib/libVkLayer_FROG_gamescope*.so /usr/lib/libvulkan_radeon.so \
     /usr/bin/vulkaninfo /usr/lib/libvulkan_lvp.so
+if [ "${WITH_FLATPAK:-0}" = 1 ]; then
+    apk add --no-cache sdl3-dev sdl3_ttf-dev >/dev/null
+    # shellcheck disable=SC2046 # pkg-config supplies separate compiler and linker flags.
+    cc -Os -Wall -Wextra -Werror -s /gleam/src/steam-setup.c -o /usr/bin/alpengleam-setup $(pkg-config --cflags --libs sdl3 sdl3-ttf)
+    for face in DejaVuSans DejaVuSans-Bold; do test -s "/out/usr/share/fonts/dejavu/$face.ttf"; done
+    set -- "$@" /usr/bin/alpengleam-setup
+fi
 for file do
     cp -L "$file" "/out$file"
     "$loader" --list "$file"

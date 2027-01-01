@@ -5,6 +5,22 @@ umask 022
 loader=/lib/ld-musl-x86_64.so.1
 test -x "/out$loader" || { echo "steam-runtime: missing /out$loader" >&2; exit 1; }
 
+# Ship the trust root, not Steam. Flatpak reads the same pinned repository
+# metadata for the app and its runtime after the player chooses Install.
+data=/out/usr/share/alpengleam
+mkdir -p "$data"
+curl -fsSL --retry 3 https://dl.flathub.org/repo/flathub.flatpakrepo -o "$data/flathub.flatpakrepo"
+echo "3371dd250e61d9e1633630073fefda153cd4426f72f4afa0c3373ae2e8fea03a  $data/flathub.flatpakrepo" | sha256sum -c -
+{
+    echo '[Flatpak Ref]'
+    echo 'Name=com.valvesoftware.Steam'
+    echo 'Branch=stable'
+    echo 'IsRuntime=false'
+    echo 'SuggestRemoteName=flathub'
+    echo 'RuntimeRepo=file:///usr/share/alpengleam/flathub.flatpakrepo'
+    grep -E '^(Url|GPGKey)=' "$data/flathub.flatpakrepo"
+} > "$data/steam.flatpakref"
+
 # Keep Alpine's accounts, package DB, privileged helpers and the builder's
 # local trust roots out of the image. Only use files from signed packages.
 stage=$(mktemp -d)

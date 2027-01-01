@@ -12,8 +12,7 @@ import tempfile
 import time
 
 
-def type_keys(work, text, reply):
-    codes = {" ": "spc", "/": "slash", "-": "minus", ">": "shift+dot", "\n": "ret"}
+def qmp(work, requests, reply):
     with socket.socket(socket.AF_UNIX) as sock:
         sock.settimeout(10)
         sock.connect(str(work / "qmp.sock"))
@@ -23,13 +22,50 @@ def type_keys(work, text, reply):
             sock.sendall(b'{"execute":"qmp_capabilities"}\n')
             if "return" not in reply(stream):
                 raise RuntimeError("QMP negotiation failed")
-            for char in text:
-                keys = [{"type": "qcode", "data": key} for key in codes.get(char, char).split("+")]
-                event = {"execute": "send-key", "arguments": {"keys": keys, "hold-time": 45}}
-                sock.sendall(json.dumps(event).encode() + b"\n")
+            for request in requests:
+                sock.sendall(json.dumps(request).encode() + b"\n")
                 if "return" not in reply(stream):
-                    raise RuntimeError("QEMU rejected a keystroke")
-                time.sleep(0.14)
+                    raise RuntimeError(f"QEMU rejected {request['execute']}")
+
+
+def type_keys(work, text, reply):
+    codes = {" ": "spc", "/": "slash", "-": "minus", ">": "shift+dot", "\n": "ret", "\x1b": "esc"}
+
+    def events():
+        for char in text:
+            keys = [{"type": "qcode", "data": key} for key in codes.get(char, char).split("+")]
+            yield {"execute": "send-key", "arguments": {"keys": keys, "hold-time": 45}}
+            time.sleep(0.14)
+
+    qmp(work, events(), reply)
+
+
+def visible_setup(console, work, desktop, labels, height):
+    deadline = time.monotonic() + 90
+    stable = 0
+    while time.monotonic() < deadline:
+        console.command("set -- $(/bin/busybox pidof alpengleam-setup); "
+                        "! /bin/busybox pidof foot && test \"$#\" = 1 && "
+                        "test \"$(/bin/busybox readlink /proc/$1/exe)\" = /usr/bin/alpengleam-setup && "
+                        "grep -Eq '^Uid:[[:space:]]+770[[:space:]]+770[[:space:]]+770[[:space:]]+770$' "
+                        "/proc/$1/status", "unprivileged setup without a terminal", 10)
+        desktop["screendump"](work)
+        with (work / "screen.ppm").open("rb") as frame:
+            if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
+                raise RuntimeError(f"Setup did not use the 1280×{height} output")
+        try:
+            text = subprocess.check_output([
+                "tesseract", "screen.ppm", "stdout", "-l", "eng", "--psm", "11",
+            ], cwd=work, text=True, timeout=min(15, max(0.1, deadline - time.monotonic())))
+        except subprocess.TimeoutExpired:
+            stable = 0
+            continue
+        words = " ".join(text.lower().split())
+        stable = stable + 1 if all(label.lower() in words for label in labels) else 0
+        if stable == 2:
+            return
+        time.sleep(2)
+    raise RuntimeError(f"Timed out waiting for stable setup text: {labels}")
 
 
 def verify(console, work, desktop, media, screens, password):
@@ -43,17 +79,39 @@ def verify(console, work, desktop, media, screens, password):
     console.command("grep -qx 0-3 /sys/devices/system/cpu/online && "
                     "cage -v | grep -Fq '0.3.1' && test -x /usr/bin/flatpak",
                     "four CPUs and gaming runtime")
+    if media != "install":
+        console.command("seen_foot=no; for i in $(/bin/busybox seq 1 60); do "
+                        "if /bin/busybox pidof foot; then seen_foot=yes; break; fi; "
+                        "/bin/busybox pidof alpengleam-setup && break; sleep 1; done; "
+                        "set -- $(/bin/busybox pidof alpengleam-setup); "
+                        "test \"$seen_foot\" = no && ! /bin/busybox pidof foot && test \"$#\" = 1 && "
+                        "test \"$(/bin/busybox tr '\\000' '\\n' < /proc/$1/cmdline | tail -n +2)\" = install && "
+                        "! /bin/busybox su -s /bin/sh alpenglow -c "
+                        "'XDG_DATA_HOME=/var/lib/alpenglow/system/data flatpak --user info com.valvesoftware.Steam'",
+                        "default setup before any terminal")
+        height = 800 if media == "UEFI" else 720
+        visible_setup(console, work, desktop, ("Set up Steam", "Install Steam", "Desktop"), height)
+        shutil.copyfile(work / "screen.ppm", screens / f"{media}-setup.ppm")
+        if media == "BIOS":
+            type_keys(work, "\n", reply)
+            visible_setup(console, work, desktop, ("Installation failed", "Retry", "Desktop"), height)
+            shutil.copyfile(work / "screen.ppm", screens / "offline.ppm")
+        type_keys(work, "\x1b", reply)
     console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof foot && break; "
-                    "sleep 1; done; /bin/busybox pidof foot && sleep 2", "desktop startup")
-    if media in ("BIOS", "UEFI"):
+                    "sleep 1; done; test $(/bin/busybox pidof foot | wc -w) = 1 && "
+                    "! /bin/busybox pidof alpengleam-setup && sleep 2", "single desktop shell")
+    if media != "install":
         type_keys(work, "id -u > /tmp/typed\n", reply)
-        console.command("sleep 1; grep -qx 770 /tmp/typed && grep -qw alpenglow.live=1 /proc/cmdline "
+        console.command("sleep 1; grep -qx 770 /tmp/typed", "Desktop keyboard input as UID 770")
+        print(f"PASS: {media} showed graphical Steam setup before Desktop, without Internet access", flush=True)
+    if media in ("BIOS", "UEFI"):
+        console.command("grep -qw alpenglow.live=1 /proc/cmdline "
                         "&& ! grep -q ' /state ' /proc/mounts", "live shell")
         print(f"PASS: {media} ISO opened an interactive desktop as UID 770", flush=True)
         return
 
-    # A signed local app calls the real selector through the sandbox. No Steam
-    # account, network, writable host share or change to the release pair.
+    # A signed mock app, not the Steam client, calls the real selector through
+    # the sandbox. No account, network, writable host share or change to the release pair.
     console.command("grep -q ' /state bcachefs rw' /proc/mounts && "
                     "grep -q ' /var/lib/alpenglow ' /proc/mounts", "persistent desktop")
     if media == "install":
@@ -221,12 +279,17 @@ def main():
                     with (work / "screen.ppm").open("rb") as frame:
                         if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
                             raise RuntimeError(f"{media} did not use the 1280×{height} output")
-                except RuntimeError:
+                except (RuntimeError, OSError, subprocess.SubprocessError):
                     # Never dump the serial transcript: it includes password setup.
+                    if proc.poll() is None:
+                        try:
+                            qmp(work, [{"execute": "screendump", "arguments": {
+                                "filename": str(screens / "failure.png"), "format": "png",
+                            }}], desktop["qmp_reply"])
+                        except (RuntimeError, OSError):
+                            print("No failure screenshot available.")
                     if media in ("install", "direct") and proc.poll() is None:
                         try:
-                            desktop["screendump"](work)
-                            shutil.copyfile(work / "screen.ppm", screens / "failure.ppm")
                             console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log /tmp/cube.log; "
                                          "grep -c 'wl_surface.*attach(.*wl_buffer' /tmp/cube.log; "
                                          "ls -l /dev/ntsync /dev/uinput /dev/input/; "

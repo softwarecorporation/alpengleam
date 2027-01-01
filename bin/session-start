@@ -29,6 +29,7 @@ if [ -e /sys/bus/virtio/drivers/virtio_gpu ]; then
     done
 fi
 IFS= read -r cmdline < /proc/cmdline
+if ! grep -q ' /var/lib/alpenglow ' /proc/mounts; then export ALPENGLEAM_LIVE=1; fi
 case " $cmdline " in
     *' alpengleam.session=desktop '*) set -- desktop ;;
     *) set -- ;;

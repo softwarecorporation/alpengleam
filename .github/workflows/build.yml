@@ -43,7 +43,7 @@ jobs:
         id: image
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y cpio lz4 ovmf qemu-system-x86 xorriso zstd
+          sudo apt-get install -y cpio lz4 ovmf qemu-system-x86 tesseract-ocr xorriso zstd
           git clone --filter=blob:none --no-checkout https://github.com/softwarecorporation/alpenglow ../alpenglow
           git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
@@ -74,7 +74,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
-      - name: Boot both firmwares, switch from Flatpak to a shell and play fullscreen
+      - name: Check Steam setup, offline recovery, Desktop switching and fullscreen play
         run: |
           sudo -n unshare --net -- runuser -u "$USER" -- python3 -B tests/qemu.py ../alpenglow
           (cd build && sha256sum -c SHA256SUMS)
@@ -82,7 +82,7 @@ jobs:
         if: always()
         with:
           name: qemu-screens
-          path: build/screens/*.ppm
+          path: build/screens/
           retention-days: 3
       - name: Compare timers and CPU limits with the desktop running
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}

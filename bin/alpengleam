@@ -39,15 +39,17 @@ if [ -n "$socket" ] && { [ ! -S "$socket" ] || [ ! -w "$socket" ]; }; then
     problem "Check WAYLAND_DISPLAY and access to the Wayland socket: $socket"
 fi
 
-steam_ready() {
-    steam=com.valvesoftware.Steam
-    command -v flatpak >/dev/null || problem 'Steam requires Flatpak.'
-    runtime=$(flatpak --user info --show-runtime "$steam" 2>/dev/null) && [ -n "$runtime" ] ||
-        problem "Install $steam for this user."
-    flatpak --user info "runtime/$runtime" >/dev/null 2>&1 || problem "Install the Steam runtime: $runtime"
-    [ -n "${DBUS_SESSION_BUS_ADDRESS-}" ] || problem 'Steam needs a session bus.'
-    command -v alpengleam-session >/dev/null || problem 'Missing alpengleam-session.'
-    command -v gamescope >/dev/null || problem 'Missing gamescope.'
+steam_installed() {
+    missing=com.valvesoftware.Steam
+    runtime=$(flatpak --user info --show-runtime "$missing" 2>/dev/null) && [ -n "$runtime" ] || return 1
+    missing=$runtime
+    flatpak --user info "runtime/$missing" >/dev/null 2>&1 || return 1
+    missing=org.freedesktop.Platform.Compat.i386/x86_64/${runtime##*/}
+    flatpak --user info "runtime/$missing" >/dev/null 2>&1
+}
+
+can_run_gamescope() {
+    command -v gamescope >/dev/null || return 1
     # A 2D virtio GPU exposes a render node even when only Lavapipe works.
     for node in /dev/dri/renderD*; do
         if [ -c "$node" ] && [ -r "$node" ] && [ -w "$node" ]; then
@@ -55,24 +57,10 @@ steam_ready() {
             break
         fi
     done
-    problem 'Steam needs a GPU with Vulkan DRM support and access to /dev/dri/renderD*.'
+    return 1
 }
 
-# Only automatic startup may fall back. An explicit request reports what is missing.
-if [ "$mode" = steam ]; then
-    if [ "$#" = 0 ] && [ "$check" = no ]; then
-        (steam_ready) || mode=desktop
-    else
-        steam_ready
-    fi
-fi
-command -v foot >/dev/null || problem 'Desktop requires the foot terminal.'
-if [ "$check" = yes ]; then
-    echo "alpengleam: $mode prerequisites found."
-    exit 0
-fi
-if [ "$mode" = steam ]; then
-    requested=$#
+launch_steam() {
     # Gamescope closes extra file descriptors and discards its client's exit
     # status. Give this launch a private result file in the user's runtime dir.
     result=$(mktemp "${XDG_RUNTIME_DIR:?}/alpengleam.XXXXXXXX")
@@ -80,14 +68,16 @@ if [ "$mode" = steam ]; then
     # The Steam sandbox has its own /usr. Expose only the read-only selector for
     # clients which call steamos-session-select instead of the D-Bus method.
     # shellcheck disable=SC2016 # The child shell receives the file as $0 and Flatpak as "$@".
-    set -- alpengleam-session --report-switch gamescope --backend wayland --fullscreen --steam -- \
-        /bin/sh -c '"$@"; rc=$?; printf "%s\n" "$rc" > "$0"; exit "$rc"' "$result" \
+    set -- /bin/sh -c '"$@"; rc=$?; printf "%s\n" "$rc" > "$0"; exit "$rc"' "$result" \
         flatpak --user run --filesystem=/opt/alpengleam:ro \
         --talk-name=com.steampowered.SteamOSManager1 \
         --env=PATH=/opt/alpengleam:/app/bin:/app/utils/bin:/usr/bin \
         com.valvesoftware.Steam -gamepadui -steamos3
+    if [ "$backend" = gamescope ]; then
+        set -- gamescope --backend wayland --fullscreen --steam -- "$@"
+    fi
     status=0
-    "$@" 3> "$result" || status=$?
+    alpengleam-session --report-switch "$@" 3> "$result" || status=$?
     IFS= read -r client < "$result" || client=missing
     rm -f "$result"
     trap - EXIT
@@ -99,9 +89,51 @@ if [ "$mode" = steam ]; then
             *) status=$client ;;
         esac
     fi
-    # Don't let greetd loop on a driver or runtime failure after preflight.
-    if [ "$requested" != 0 ] || [ "$status" = 0 ]; then exit "$status"; fi
-    echo 'alpengleam: Steam session failed. Opening Desktop.' >&2
+}
+
+# Only a deliberately built shell-only image skips Steam setup.
+if [ "$#" = 0 ] && [ "$check" = no ] && ! command -v flatpak >/dev/null; then
+    mode=desktop
+fi
+command -v foot >/dev/null || problem 'Desktop requires the foot terminal.'
+if [ "$mode" = steam ]; then
+    command -v flatpak >/dev/null || problem 'Steam requires Flatpak.'
+    [ -n "${DBUS_SESSION_BUS_ADDRESS-}" ] || problem 'Steam needs a session bus.'
+    command -v alpengleam-session >/dev/null || problem 'Missing alpengleam-session.'
+    # Cage already provides Xwayland. Only Gamescope needs Vulkan DRM.
+    if can_run_gamescope; then
+        backend=gamescope
+    elif [ -n "${DISPLAY-}" ]; then
+        backend=Xwayland
+    else
+        problem 'Steam needs Xwayland or a Gamescope-compatible GPU.'
+    fi
+    if [ "$check" = yes ]; then
+        steam_installed || problem "Install $missing for this user."
+        echo "alpengleam: Steam prerequisites found ($backend)."
+        exit 0
+    fi
+    while :; do
+        if steam_installed; then
+            launch_steam
+            if [ "$#" != 0 ] || [ -n "${ALPENGLEAM_DESKTOP-}" ]; then exit "$status"; fi
+            # Don't let greetd loop on a driver or runtime failure after preflight.
+            if [ "$status" = 0 ]; then prompt=closed; else prompt=retry; fi
+        else
+            prompt=install
+        fi
+        if SDL_VIDEO_DRIVER=wayland alpengleam-setup "$prompt" 2>"$XDG_RUNTIME_DIR/steam-setup.log"; then
+            continue
+        else
+            choice=$?
+        fi
+        [ "$choice" = 2 ] || problem 'Could not open Steam setup.'
+        if [ -n "${ALPENGLEAM_DESKTOP-}" ]; then exit 0; fi
+        break
+    done
+elif [ "$check" = yes ]; then
+    echo 'alpengleam: desktop prerequisites found.'
+    exit 0
 fi
 export ENV=/etc/alpengleam/desktop.sh
 exec foot --fullscreen --title=Alpengleam -o pad=24x20 -f 'DejaVu Sans Mono:size=13' /bin/sh -i
