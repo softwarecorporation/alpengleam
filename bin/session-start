@@ -55,4 +55,5 @@ case " $cmdline " in
     *' alpengleam.session=desktop '*) set -- desktop ;;
     *) set -- ;;
 esac
-exec cage -- dbus-run-session -- "$0" --session "$@"
+# Let Cage own decorations so fullscreen SDL clients don't remap via libdecor.
+exec cage -d -- dbus-run-session -- "$0" --session "$@"
