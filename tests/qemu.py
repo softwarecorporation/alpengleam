@@ -168,8 +168,8 @@ exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alp
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && break; sleep 1; done; "
                     "test $(/bin/busybox pidof foot | wc -w) = 2 && sleep 2", "Switch to Desktop")
     console.command("grep -qx desktop /tmp/session-result", "Desktop switch instead of Steam startup failure")
-    console.command("grep -Fxq 'Sandboxed i386 execution passed' /tmp/fixture.log", "32-bit client in Flatpak")
-    print("PASS: a static 32-bit x86 client ran inside Flatpak as UID 770", flush=True)
+    console.command("grep -Fxq 'Sandboxed i386 futex passed' /tmp/fixture.log", "32-bit futex in Flatpak")
+    print("PASS: a 32-bit Flatpak client used Steam's legacy futex wake as UID 770", flush=True)
     console.command("grep -Fxq 'Nested Flatpak display passed' /tmp/fixture.log", "Flatpak portal child")
     print("PASS: the Flatpak portal launched a nested sandbox with the X11 display", flush=True)
     console.command("grep -Fxq 'NTSYNC and virtual gamepad passed' /tmp/fixture.log", "game devices in Flatpak")
