@@ -33,11 +33,11 @@ Verify the download and make a writable copy once. Keep `play.qcow2` private. It
 
 ```sh
 umask 077
-grep '  alpengleam-x86_64\.qcow2$' SHA256SUMS | sha256sum -c - &&
+sha256sum alpengleam-x86_64.qcow2 | grep -Fx -f SHA256SUMS &&
   cp -n alpengleam-x86_64.qcow2 play.qcow2
 ```
 
-On x86_64 Linux with access to `/dev/kvm`, start QEMU with:
+If the command prints no matching checksum, stop and check the download. Otherwise, on x86_64 Linux with access to `/dev/kvm`, start QEMU with:
 
 ```sh
 qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 6144 -smp 4 -nodefaults \
@@ -48,7 +48,9 @@ qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 6144 -smp 4 -nodefaults 
 
 For a 1280×800 handheld display, change `yres=720` to `yres=800`. Alpengleam reads the guest display size each time it starts Steam. The `-full-screen` option controls the QEMU window on the host.
 
-Press **Enter** to install, or **Esc** for Desktop. The installer also accepts a mouse or the gamepad's D-pad, **A**, and **B**. To cancel a download, press **Esc** once. Press it again to open Desktop. If the download fails, check your connection and free space, then choose **Retry**. The installer log is at `$XDG_RUNTIME_DIR/steam-setup.log`.
+Press **Enter** to install Steam or **Esc** for Desktop. You can also click either button. The command above connects a keyboard and pointer only. To use the D-pad, **A**, and **B**, you must first pass a compatible gamepad through to the VM.
+
+To cancel a download, press **Esc** once. Press it again to open Desktop. If the download fails, check your connection and free space, then choose **Retry**. The installer log is at `$XDG_RUNTIME_DIR/steam-setup.log`.
 
 For sound on a Linux host with PulseAudio or PipeWire's PulseAudio service, add `-audiodev pa,id=sound -device intel-hda -device hda-output,audiodev=sound`. Check `qemu-system-x86_64 -audiodev help` for the `pa` backend. This adds playback without exposing a microphone. Without a virtual sound card, Steam still opens, but the VM is silent.
 
@@ -63,7 +65,15 @@ The live ISO ignores attached state disks. It keeps downloads in RAM and loses t
   -boot d -cdrom alpengleam-x86_64.iso
 ```
 
-For direct live boot, use `-machine q35,sata=off` and replace the `-boot` line with `-kernel vmlinuz -initrd initramfs.cpio.lz4 -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet pci=lastbus=0'`. Use the PCI limit only for this single-bus VM. To force Desktop, append `alpengleam.session=desktop` inside the quotes. Run `alpengleam --check steam` there to check the installed runtime and display.
+To boot the kernel directly instead of using the ISO, download `vmlinuz`, `initramfs.cpio.lz4`, and `SHA256SUMS` from the same release. Verify both files:
+
+```sh
+sha256sum vmlinuz | grep -Fx -f SHA256SUMS &&
+  sha256sum initramfs.cpio.lz4 | grep -Fx -f SHA256SUMS &&
+  echo 'Both files verified'
+```
+
+Continue only if you see `Both files verified`. Use `-machine q35,sata=off` and replace the `-boot` line with `-kernel vmlinuz -initrd initramfs.cpio.lz4 -append 'console=ttyS0,115200 alpenglow.live=1 init=/init quiet pci=lastbus=0'`. Use the PCI limit only for this single-bus VM. To force Desktop, append `alpengleam.session=desktop` inside the quotes. Run `alpengleam --check steam` there to check the installed runtime and display.
 
 ## Build and test locally
 
