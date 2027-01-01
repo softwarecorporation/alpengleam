@@ -158,10 +158,14 @@ def verify(console, work, desktop, screens, password, height):
         type_keys(work, "\n", reply)
     wait_for_steam(console, work, desktop, 1200 if first else 300)
     # The outer window can fill the display while Steam still renders at 720p.
+    # Query Gamescope's nested output, not the Wayland display that hosts it.
+    console.command("/bin/busybox su -s /bin/sh alpenglow -c 'XDG_RUNTIME_DIR=/run/user/770 "
+                    "WAYLAND_DISPLAY=gamescope-0 SDL_VIDEO_DRIVER=wayland /usr/bin/alpengleam-setup display' "
+                    f"| grep -Fxq 1280x{height}", f"Gamescope nested mode 1280×{height}")
     with Image.open(work / "screen.ppm") as frame:
         if frame.size != (1280, height) or frame.getbbox() != (0, 0, 1280, height):
             raise RuntimeError(f"Steam rendered {frame.getbbox()} on a {frame.size} display")
-    print(f"PASS: Game Mode filled the 1280×{height} display")
+    print(f"PASS: Gamescope reported 1280×{height} and Game Mode filled the display")
     if first:
         return password
     print("PASS: second boot returned to Steam without input in the graphical session")
