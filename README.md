@@ -6,12 +6,16 @@ On first boot, choose **Install Steam** to download the [community Steam package
 
 ![First boot of the writable QEMU disk with Install Steam selected and Desktop available](docs/screenshots/setup.png)
 
-After installation, boot the same writable disk to start Steam automatically. In Steam, press **Ctrl+1** to open the Steam menu, then choose **Power → Switch to Desktop → Confirm**.
+Steam opens in Game Mode after the download. Boot the same writable disk to start Steam automatically next time.
+
+![Valve's fullscreen Steam sign-in screen in QEMU with the QR code covered](docs/screenshots/steam.png)
+
+You can open Desktop without signing in. Press **Ctrl+1** to open the Steam menu, then choose **Power → Switch to Desktop → Confirm**.
 
 ![Steam's Power menu showing Switch to Desktop](docs/screenshots/power.png)
 ![Steam asking for confirmation before switching to Desktop](docs/screenshots/confirm.png)
 
-These are the actual Steam dialogs in QEMU, cropped to exclude the sign-in screen. No Steam account was used.
+These captures show Valve's client in QEMU. The sign-in image hides the QR code, and the dialog images show just the menus. No Steam account was used.
 
 Desktop opens a fullscreen `foot` terminal for the regular `alpenglow` user. Run `alpengleam steam` to start Steam again. Switching back returns to that prompt.
 
