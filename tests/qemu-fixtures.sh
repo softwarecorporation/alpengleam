@@ -2,7 +2,7 @@
 # Run in a disposable x86_64 Alpine container. Never export the signing key.
 set -eu
 exec 3>&1 >&2
-apk add --no-cache dbus flatpak gnupg lbreakouthd vulkan-tools xkbcomp gcc musl-dev linux-headers
+apk add --no-cache dbus flatpak flatpak-xdg-utils gnupg lbreakouthd vulkan-tools xkbcomp gcc musl-dev linux-headers
 cd /tmp
 export GNUPGHOME=/tmp/signing
 mkdir -m 700 "$GNUPGHOME"
@@ -20,11 +20,11 @@ readelf -h -l -d app/files/bin/busybox.static > elf32
 grep -q 'Class:.*ELF32' elf32
 grep -q 'Machine:.*Intel 80386' elf32
 if grep -Eq 'INTERP|NEEDED' elf32; then exit 1; fi
-cp -L /bin/busybox /usr/bin/dbus-send /usr/bin/xkbcomp runtime/usr/bin/
+cp -L /bin/busybox /usr/bin/dbus-send /usr/bin/xkbcomp /usr/bin/flatpak-spawn runtime/usr/bin/
 ln -s busybox runtime/usr/bin/sh
 loader=/lib/ld-musl-x86_64.so.1
 cp -L "$loader" runtime/usr/lib/
-for binary in /usr/bin/dbus-send /usr/bin/xkbcomp; do
+for binary in /usr/bin/dbus-send /usr/bin/xkbcomp /usr/bin/flatpak-spawn; do
     "$loader" --list "$binary"
 done > deps
 awk '$2 == "=>" && !seen[$3]++ {print $3}' deps | while read -r lib; do
@@ -57,6 +57,9 @@ test -f /.flatpak-info
 test "$(busybox id -u)" = 770
 test "$(/app/bin/busybox.static id -u)" = 770
 echo 'Sandboxed i386 execution passed'
+# Steam checks that the portal can start a child sandbox with a display.
+flatpak-spawn /bin/sh -ec 'test -f /.flatpak-info && test -n "$DISPLAY" && test "$(busybox id -u)" = 770'
+echo 'Nested Flatpak display passed'
 test ! -w /opt/alpengleam/steamos-session-select
 for event in /dev/input/event*; do
     test -c "$event" && test ! -r "$event" && test ! -w "$event" || exit 1

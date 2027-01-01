@@ -58,3 +58,11 @@ cp -Pn "$stage/etc/ssl/cert.pem" /out/etc/ssl/
 
 for file do chroot /out "$loader" --list "$file" >/dev/null; done
 chroot /out /usr/bin/flatpak --version
+
+# The portal also opens the system repo when Steam starts a nested sandbox
+# from a per-user installation. Initialize it empty, before the image boots.
+# Run outside the chroot: OSTree links anonymous files through /proc/self/fd.
+test ! -e /out/var/lib/flatpak/repo
+FLATPAK_SYSTEM_DIR=/out/var/lib/flatpak LD_LIBRARY_PATH="$stage/usr/lib:$stage/lib" \
+    "$stage/usr/bin/flatpak" --system repair
+test -s /out/var/lib/flatpak/repo/config
