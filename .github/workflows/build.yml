@@ -2,6 +2,10 @@ name: Build Alpengleam
 
 on:
   workflow_dispatch:
+    inputs:
+      steam_run:
+        description: 'Optional: instead of building, test Steam online from a build run ID on this commit'
+        type: string
   pull_request:
     paths:
       - .github/workflows/build.yml
@@ -15,11 +19,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.steam_run }}
   cancel-in-progress: true
 
 jobs:
   desktop:
+    if: ${{ !inputs.steam_run }}
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
@@ -35,7 +40,6 @@ jobs:
         run: |
           mkdir -p build
           docker run --rm -v "$PWD/tests:/tests:ro" alpine:3.24 sh /tests/qemu-fixtures.sh > build/test.tar
-          curl -fsSL --retry 3 -o build/state.img.zst https://github.com/softwarecorporation/alpenglow/releases/download/v0.1.960/alpenglow-v0.1.960-potato-x86_64.img.zst
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2
         with:
           version: 0.16.0
@@ -43,7 +47,7 @@ jobs:
         id: image
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y cpio lz4 ovmf qemu-system-x86 tesseract-ocr xorriso zstd
+          sudo apt-get install -y cpio gdisk lz4 mtools ovmf python3-pil qemu-system-x86 qemu-utils tesseract-ocr xorriso zstd
           git clone --filter=blob:none --no-checkout https://github.com/softwarecorporation/alpenglow ../alpenglow
           git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
@@ -55,9 +59,10 @@ jobs:
           lz4 -dc build/initramfs.cpio.lz4 | docker run --rm -i --network none -w /rootfs alpine:3.24 sh -eu -c '
             cpio -id
             test "$(stat -c %u:%g etc/shadow)" = 0:0
+            test "$(stat -c %u:%g:%a var/tmp)" = 0:0:1777
             chroot . /bin/busybox su -s /bin/sh alpenglow -c "
               set -e
-              touch /var/cache/alpenglow/shader-test /var/lib/alpenglow/system/settings-test
+              touch /var/tmp/delta-test /var/cache/alpenglow/shader-test /var/lib/alpenglow/system/settings-test
               test ! -w /var/lib/alpenglow/oil
               test -x /usr/bin/steamos-session-select
               flatpak --version
@@ -70,13 +75,14 @@ jobs:
             build/vmlinuz
             build/initramfs.cpio.lz4
             build/alpengleam-x86_64.iso
+            build/alpengleam-x86_64.qcow2
             build/SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 3
       - name: Check Steam setup, offline recovery, Desktop switching and fullscreen play
         run: |
-          sudo -n unshare --net -- runuser -u "$USER" -- python3 -B tests/qemu.py ../alpenglow
+          sudo -n unshare --net -- runuser -u "$USER" -- /usr/bin/python3 -B tests/qemu.py ../alpenglow
           (cd build && sha256sum -c SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
@@ -93,3 +99,40 @@ jobs:
           else
             "${bench[@]}" --accel tcg
           fi
+
+  steam:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.steam_run != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the source and download the unchanged image
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.steam_run }}
+        run: |
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" | jq -e '
+            .head_repository.full_name == env.GITHUB_REPOSITORY and .head_sha == env.GITHUB_SHA and
+            .path == ".github/workflows/build.yml"'
+          gh run download "$RUN" -n alpengleam-x86_64 -D build
+          (cd build && sha256sum -c SHA256SUMS)
+      - name: Install Steam on a disposable disk, reboot and select Switch to Desktop
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y qemu-system-x86 tesseract-ocr python3-pil
+          git clone --filter=blob:none --no-checkout https://github.com/softwarecorporation/alpenglow ../alpenglow
+          git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
+          sudo -n runuser -u "$USER" -g kvm -- /usr/bin/python3 -Bu tests/steam-client.py ../alpenglow
+          (cd build && sha256sum -c SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: steam-screens
+          path: build/steam-screens/*.png
+          retention-days: 3

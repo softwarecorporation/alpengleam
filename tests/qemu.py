@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from PIL import Image
+
 
 def qmp(work, requests, reply):
     with socket.socket(socket.AF_UNIX) as sock:
@@ -50,17 +52,22 @@ def visible_setup(console, work, desktop, labels, height):
                         "grep -Eq '^Uid:[[:space:]]+770[[:space:]]+770[[:space:]]+770[[:space:]]+770$' "
                         "/proc/$1/status", "unprivileged setup without a terminal", 10)
         desktop["screendump"](work)
-        with (work / "screen.ppm").open("rb") as frame:
-            if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
+        with Image.open(work / "screen.ppm") as frame:
+            if frame.size != (1280, height):
                 raise RuntimeError(f"Setup did not use the 1280×{height} output")
+            # Sparse OCR skips the inverted text on the selected button.
+            top = 452 + (height - 720) // 2
+            frame.crop((88, top, 356, top + 68)).save(work / "action.ppm")
+        text = []
         try:
-            text = subprocess.check_output([
-                "tesseract", "screen.ppm", "stdout", "-l", "eng", "--psm", "11",
-            ], cwd=work, text=True, timeout=min(15, max(0.1, deadline - time.monotonic())))
+            for image, mode in (("screen.ppm", "11"), ("action.ppm", "7")):
+                text.extend(subprocess.check_output([
+                    "tesseract", image, "stdout", "-l", "eng", "--psm", mode,
+                ], cwd=work, text=True, timeout=min(15, max(0.1, deadline - time.monotonic()))).lower().split())
         except subprocess.TimeoutExpired:
             stable = 0
             continue
-        words = " ".join(text.lower().split())
+        words = " ".join(text)
         stable = stable + 1 if all(label.lower() in words for label in labels) else 0
         if stable == 2:
             return
@@ -71,7 +78,7 @@ def visible_setup(console, work, desktop, labels, height):
 def verify(console, work, desktop, media, screens, password):
     reply = desktop["qmp_reply"]
     console.expect(b"login:", "boot", 180, reject=b"Kernel panic")
-    if media == "direct":
+    if media == "disk":
         console.send("root")
         console.authenticate(password)
     else:
@@ -115,9 +122,9 @@ def verify(console, work, desktop, media, screens, password):
     console.command("grep -q ' /state bcachefs rw' /proc/mounts && "
                     "grep -q ' /var/lib/alpenglow ' /proc/mounts", "persistent desktop")
     if media == "install":
-        console.command("/bin/busybox tar -xf /dev/vda -C /tmp test.gpg repo", "read signed fixture")
+        console.command("/bin/busybox tar -xf /dev/vdb -C /tmp test.gpg repo", "read signed fixture")
         # Run before adding any game libraries, using only the image's own Vulkan stack.
-        console.command("/bin/busybox tar -xf /dev/vda -C /usr/bin vkcube", "read Vulkan client")
+        console.command("/bin/busybox tar -xf /dev/vdb -C /usr/bin vkcube", "read Vulkan client")
         install = r"""set -eu
 exec > /tmp/fixture.log 2>&1
 trap 'echo "$?" > /tmp/install-status' EXIT
@@ -179,7 +186,7 @@ exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alp
 
     # Exercise the same fullscreen negotiation that returned a 1×1 buffer on
     # Cage 0.3.0. The temporary game files disappear with the guest's RAM.
-    console.command("/bin/busybox tar -xf /dev/vda -C /tmp game", "read game fixture")
+    console.command("/bin/busybox tar -xf /dev/vdb -C /tmp game", "read game fixture")
     console.command('cp /tmp/game/lbreakouthd /usr/bin/ && cp -R /tmp/game/data /usr/share/lbreakouthd '
                     '&& cp -R /tmp/game/scores /var/lbreakouthd && for f in /tmp/game/lib/*; do '
                     'test -e "/usr/lib/${f##*/}" || cp "$f" /usr/lib/ || exit 1; done', "game fixture")
@@ -237,32 +244,28 @@ def main():
             "-display", "none", "-monitor", "none",
             "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off"]
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
-        # Only the disposable, sparsely expanded image ever receives writes.
-        state = Path(directory) / "state.img"
-        subprocess.run(["sha256sum", "-c", "-"], cwd=build, check=True,
-                       input=b"b7916fb24ea9b81026dc45b15cdf1c1a75c571a502d7d6797aea07bd67af7ef9  state.img.zst\n")
-        subprocess.run(["zstd", "-dq", "--sparse", build / "state.img.zst", "-o", state], check=True)
+        # Only the disposable copy receives writes. The signed fixture stays on a second disk.
+        state = shutil.copyfile(build / "alpengleam-x86_64.qcow2", Path(directory) / "disk.qcow2")
         password = None
-        for media in ("BIOS", "UEFI", "install", "direct"):
+        for media in ("BIOS", "UEFI", "install", "disk"):
             work = Path(directory) / media
             work.mkdir()
-            machine = desktop["machine"]("x86_64", work) if media == "UEFI" else ["-machine", "q35", "-cpu", "max"]
+            machine = desktop["machine"]("x86_64", work) if media in ("UEFI", "disk") else ["-machine", "q35", "-cpu", "max"]
             # Cover both a handheld's 16:10 panel and a 16:9 monitor.
             height = 800 if media == "UEFI" else 720
             machine += ["-device", f"virtio-gpu-pci,xres=1280,yres={height}"]
-            if media in ("install", "direct"):
-                options = "console=ttyS0,115200 alpenglow.state=LABEL=alpenglow-state init=/init quiet"
+            if media in ("install", "disk"):
+                boot = ["-drive", f"file={state},if=virtio,format=qcow2",
+                        "-drive", f"file={build / 'test.tar'},if=virtio,format=raw,readonly=on"]
                 if media == "install":
-                    options += " alpengleam.session=desktop"
-                boot = ["-drive", f"file={build / 'test.tar'},if=virtio,format=raw,readonly=on",
-                        "-drive", f"file={state},if=virtio,format=raw",
-                        "-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
-                        "-append", options]
+                    boot += ["-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
+                             "-append", "console=ttyS0,115200 alpenglow.state=PARTLABEL=alpengleam-state "
+                                        "init=/init quiet alpengleam.session=desktop"]
             else:
                 boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso"),
-                        "-drive", f"file={state},if=virtio,format=raw,snapshot=on"]
+                        "-drive", f"file={state},if=virtio,format=qcow2,snapshot=on"]
             # SLIRP serves DHCP locally. Forbid guest access to the host and the Internet.
-            boot += ["-nic", "user,model=e1000e" if media == "direct" else "none"]
+            boot += ["-nic", "user,model=e1000e" if media == "disk" else "none"]
             print(f"Booting {media}", flush=True)
             proc = subprocess.Popen(args + machine + boot, cwd=work)
             try:
@@ -288,7 +291,7 @@ def main():
                             }}], desktop["qmp_reply"])
                         except (RuntimeError, OSError):
                             print("No failure screenshot available.")
-                    if media in ("install", "direct") and proc.poll() is None:
+                    if media in ("install", "disk") and proc.poll() is None:
                         try:
                             console.send("echo START-LOG; tail -n 25 /tmp/fixture.log /tmp/game.log /tmp/cube.log; "
                                          "grep -c 'wl_surface.*attach(.*wl_buffer' /tmp/cube.log; "
