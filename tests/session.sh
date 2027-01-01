@@ -137,6 +137,16 @@ unset DISPLAY
 reject Xwayland --check
 export DISPLAY=:0
 
+# A missing Pulse server makes the 32-bit Steam client abort before sign-in.
+reject PulseAudio --check steam
+reject PulseAudio steam
+session
+test "$(cat "$tmp/setup")" = retry
+test -f "$tmp/desktop" && test ! -e "$tmp/steam"
+rm "$tmp/desktop" "$tmp/setup"
+mkdir "$tmp/pulse"
+python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "$tmp/pulse/native"
+
 # Installing from the boot prompt should start the client in the same session,
 # even on a 2D QEMU GPU. Never report a shell as a successful Steam launch.
 rm "$tmp/app" "$tmp/runtime"

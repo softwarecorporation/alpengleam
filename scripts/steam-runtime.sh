@@ -30,7 +30,8 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 apk --root "$stage" --initdb --no-cache --no-scripts \
     --keys-dir /etc/apk/keys --repositories-file /etc/apk/repositories \
-    add flatpak gpgv ca-certificates-bundle >/dev/null
+    add flatpak gpgv ca-certificates-bundle pipewire pipewire-pulse pipewire-udev \
+        wireplumber alsa-lib alsa-ucm-conf >/dev/null
 
 copy_missing() {
     test -e "/out$2" || test -L "/out$2" || install -D -m "$1" "$stage$2" "/out$2"
@@ -40,7 +41,20 @@ copy_missing() {
 set -- /usr/bin/flatpak /usr/bin/bwrap /usr/bin/xdg-dbus-proxy \
     /usr/bin/gpg /usr/bin/gpgv /usr/bin/gpgconf /usr/bin/gpg-connect-agent \
     /usr/bin/gpg-agent /usr/libexec/keyboxd \
-    /usr/libexec/flatpak-session-helper /usr/libexec/flatpak-portal
+    /usr/libexec/flatpak-session-helper /usr/libexec/flatpak-portal \
+    /usr/bin/pipewire /usr/bin/wireplumber
+
+# Steam uses the Pulse protocol. PipeWire and its session manager load the
+# protocol, device and policy modules at runtime, outside the ELF link graph.
+cp -P "$stage/usr/bin/pipewire-pulse" /out/usr/bin/
+for dir in pipewire wireplumber alsa alsa-card-profile; do
+    cp -a "$stage/usr/share/$dir" /out/usr/share/
+done
+copy_missing 644 /usr/lib/udev/rules.d/90-pipewire-alsa.rules
+for plugin in "$stage"/usr/lib/pipewire-*/*.so "$stage"/usr/lib/spa-*/*/*.so \
+    "$stage"/usr/lib/wireplumber-*/*.so; do
+    set -- "$@" "${plugin#"$stage"}"
+done
 for file do
     copy_missing 755 "$file"
     chroot "$stage" "$loader" --list "$file"

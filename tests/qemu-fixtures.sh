@@ -2,7 +2,7 @@
 # Run in a disposable x86_64 Alpine container. Never export the signing key.
 set -eu
 exec 3>&1 >&2
-apk add --no-cache dbus flatpak flatpak-xdg-utils gnupg lbreakouthd vulkan-tools xkbcomp gcc musl-dev linux-headers
+apk add --no-cache dbus flatpak flatpak-xdg-utils gnupg lbreakouthd vulkan-tools xkbcomp cmd:pacat gcc musl-dev linux-headers
 cd /tmp
 export GNUPGHOME=/tmp/signing
 mkdir -m 700 "$GNUPGHOME"
@@ -19,12 +19,13 @@ readelf -h -l -d app/files/bin/steam-i386 > elf32
 grep -q 'Class:.*ELF32' elf32
 grep -q 'Machine:.*Intel 80386' elf32
 if grep -Eq 'INTERP|NEEDED' elf32; then exit 1; fi
-cp -L /bin/busybox /usr/bin/dbus-send /usr/bin/xkbcomp /usr/bin/flatpak-spawn runtime/usr/bin/
+cp -L /bin/busybox runtime/usr/bin/
 ln -s busybox runtime/usr/bin/sh
 loader=/lib/ld-musl-x86_64.so.1
 cp -L "$loader" runtime/usr/lib/
-for binary in /usr/bin/dbus-send /usr/bin/xkbcomp /usr/bin/flatpak-spawn; do
-    "$loader" --list "$binary"
+for binary in dbus-send xkbcomp flatpak-spawn pacat; do
+    cp -L "/usr/bin/$binary" runtime/usr/bin/
+    "$loader" --list "/usr/bin/$binary"
 done > deps
 awk '$2 == "=>" && !seen[$3]++ {print $3}' deps | while read -r lib; do
     cp -L "$lib" runtime/usr/lib/
@@ -45,8 +46,12 @@ command=switch
 [Context]
 features=multiarch;
 devices=all;
-sockets=x11;
+sockets=x11;pulseaudio;
 EOF
+# One second of 1 kHz mono PCM at 48 kHz, unsigned 8-bit.
+LC_ALL=C awk 'BEGIN {
+    for (i = 0; i < 48000; i++) printf "%c", 128.5 + 80 * sin(2 * 3.14159265359 * i / 48)
+}' > app/files/tone.pcm
 # Match Steam's device visibility inside the offline guest, never on the host.
 cc -Os -Wall -Wextra -Werror -o app/files/bin/game-devices /tests/game-devices.c
 cat > app/files/bin/switch <<'EOF'
@@ -68,6 +73,8 @@ game-devices
 xkbcomp -xkb "$DISPLAY" "$XDG_RUNTIME_DIR/server.xkb"
 busybox grep -q xkb_symbols "$XDG_RUNTIME_DIR/server.xkb"
 echo 'Sandboxed X11 keymap passed'
+/usr/bin/pacat --playback --raw --format=u8 --rate=48000 --channels=1 /app/tone.pcm
+echo 'Sandboxed PulseAudio tone sent'
 exec steamos-session-select desktop
 EOF
 chmod +x app/files/bin/switch

@@ -108,19 +108,24 @@ if [ "$mode" = steam ]; then
     else
         problem 'Steam needs Xwayland or a Gamescope-compatible GPU.'
     fi
-    if [ "$check" = yes ]; then
-        steam_installed || problem "Install $missing for this user."
-        echo "alpengleam: Steam prerequisites found ($backend)."
-        exit 0
-    fi
     while :; do
-        if steam_installed; then
+        if ! steam_installed; then
+            if [ "$check" = yes ]; then problem "Install $missing for this user."; fi
+            prompt=install
+        elif [ ! -S "${XDG_RUNTIME_DIR:?}/pulse/native" ]; then
+            # Valve's i386 client aborts if Flatpak starts without this socket.
+            if [ "$check" = yes ] || [ "$#" != 0 ] || [ -n "${ALPENGLEAM_DESKTOP-}" ]; then
+                problem 'Steam needs the PulseAudio socket from pipewire-pulse.'
+            fi
+            prompt=retry
+        elif [ "$check" = yes ]; then
+            echo "alpengleam: Steam prerequisites found ($backend)."
+            exit 0
+        else
             launch_steam
             if [ "$#" != 0 ] || [ -n "${ALPENGLEAM_DESKTOP-}" ]; then exit "$status"; fi
             # Don't let greetd loop on a driver or runtime failure after preflight.
             if [ "$status" = 0 ]; then prompt=closed; else prompt=retry; fi
-        else
-            prompt=install
         fi
         if SDL_VIDEO_DRIVER=wayland alpengleam-setup "$prompt" 2>"$XDG_RUNTIME_DIR/steam-setup.log"; then
             continue

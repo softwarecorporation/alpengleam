@@ -1,15 +1,18 @@
 """Boot the release files offline. Exercise the display, not the serial root shell."""
 
+import cmath
 import json
 from pathlib import Path
 import runpy
 import shlex
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import wave
 
 from PIL import Image
 
@@ -176,6 +179,7 @@ exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alp
     print("PASS: sandboxed user exercised NTSYNC and gamepad press/release without keyboard access", flush=True)
     console.command("grep -Fxq 'Sandboxed X11 keymap passed' /tmp/fixture.log", "X11 inside Flatpak")
     print("PASS: sandboxed client read the Xwayland keyboard map", flush=True)
+    console.command("grep -Fxq 'Sandboxed PulseAudio tone sent' /tmp/fixture.log", "PulseAudio client in Flatpak")
     # The first terminal is still waiting in /tmp. Only the new one is in HOME.
     type_keys(work, "id -u > switched\n", reply)
     console.command("sleep 1; grep -qx 770 /var/lib/alpenglow/files/switched && test ! -e /tmp/switched",
@@ -228,6 +232,28 @@ exec alpengleam-session --report-switch flatpak --user run --filesystem=/opt/alp
     print("PASS: emulated Intel Ethernet acquired an address, gateway and DNS with filtering enabled", flush=True)
 
 
+def verify_audio(path):
+    # Allow leading silence and TCG underruns, but require 250 ms of the 1 kHz tone.
+    frames = 2400  # 50 ms at 48 kHz
+    tone = [cmath.exp(1j * cmath.tau * 1000 * i / 48000) for i in range(frames)]
+    matches = 0
+    with wave.open(path, "rb") as audio:
+        if (audio.getnchannels(), audio.getsampwidth(), audio.getframerate()) != (2, 2, 48000):
+            raise RuntimeError(f"Unexpected QEMU audio format: {audio.getparams()}")
+        while len(data := audio.readframes(frames)) == 4 * frames:
+            samples = struct.unpack(f"<{2 * frames}h", data)[::2]  # Left channel of the mono playback.
+            energy = sum(x * x for x in samples)
+            if energy < frames * 100**2:
+                continue
+            # The two Fourier bins at ±1 kHz must account for at least 80% of the energy, at any phase.
+            component = sum(x * ref for x, ref in zip(samples, tone))
+            if 2 * abs(component)**2 >= 0.8 * frames * energy:
+                matches += 1
+                if matches == 5:
+                    return
+    raise RuntimeError(f"QEMU captured only {matches * 50} ms of the Flatpak's 1 kHz tone")
+
+
 def main():
     # Restricted SLIRP omits the router and DNS options. Isolate the whole test
     # in an empty network namespace so the guest can receive a complete lease.
@@ -263,6 +289,9 @@ def main():
                     boot += ["-kernel", str(build / "vmlinuz"), "-initrd", str(build / "initramfs.cpio.lz4"),
                              "-append", "console=ttyS0,115200 alpenglow.state=PARTLABEL=alpengleam-state "
                                         "init=/init quiet alpengleam.session=desktop"]
+                else:
+                    boot += ["-audiodev", "wav,id=sound,path=flatpak.wav,out.frequency=48000,out.channels=2,out.format=s16",
+                             "-device", "intel-hda", "-device", "hda-output,audiodev=sound"]
             else:
                 boot = ["-boot", "d", "-cdrom", str(build / "alpengleam-x86_64.iso"),
                         "-drive", f"file={state},if=virtio,format=qcow2,snapshot=on"]
@@ -274,16 +303,17 @@ def main():
                 console = acceptance["Console"](proc, work / "serial.sock")
                 try:
                     password = verify(console, work, desktop, media, screens, password)
-                    if media == "install":
+                    if media != "install":
+                        desktop["screendump"](work)
+                        shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
+                        with (work / "screen.ppm").open("rb") as frame:
+                            if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
+                                raise RuntimeError(f"{media} did not use the 1280×{height} output")
+                    if media in ("install", "disk"):
+                        # With -no-reboot, QEMU exits cleanly and finalizes the disk boot's WAV header.
                         console.send("/bin/busybox sync; /bin/busybox reboot -f")
                         if proc.wait(timeout=120) != 0:
                             raise RuntimeError("guest reboot failed")
-                        continue
-                    desktop["screendump"](work)
-                    shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
-                    with (work / "screen.ppm").open("rb") as frame:
-                        if frame.readline() != b"P6\n" or frame.readline().split() != [b"1280", str(height).encode()]:
-                            raise RuntimeError(f"{media} did not use the 1280×{height} output")
                 except (RuntimeError, OSError, subprocess.SubprocessError):
                     # Never dump the serial transcript: it includes password setup.
                     if proc.poll() is None:
@@ -312,6 +342,9 @@ def main():
                     console.close()
             finally:
                 acceptance["stop"](proc)
+            if media == "disk":
+                verify_audio(str(work / "flatpak.wav"))
+                print("PASS: the signed Flatpak played 1 kHz through PulseAudio and Intel HDA as UID 770", flush=True)
 
 
 if __name__ == "__main__":
