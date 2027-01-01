@@ -78,7 +78,7 @@ def visible_setup(console, work, desktop, labels, height):
     raise RuntimeError(f"Timed out waiting for stable setup text: {labels}")
 
 
-def verify(console, work, desktop, media, screens, password):
+def verify(console, work, desktop, media, screens, password, height):
     reply = desktop["qmp_reply"]
     console.expect(b"login:", "boot", 180, reject=b"Kernel panic")
     if media == "disk":
@@ -99,7 +99,6 @@ def verify(console, work, desktop, media, screens, password):
                         "! /bin/busybox su -s /bin/sh alpenglow -c "
                         "'XDG_DATA_HOME=/var/lib/alpenglow/system/data flatpak --user info com.valvesoftware.Steam'",
                         "default setup before any terminal")
-        height = 800 if media == "UEFI" else 720
         visible_setup(console, work, desktop, ("Set up Steam", "Install Steam", "Desktop"), height)
         shutil.copyfile(work / "screen.ppm", screens / f"{media}-setup.ppm")
         if media == "BIOS":
@@ -115,6 +114,8 @@ def verify(console, work, desktop, media, screens, password):
         console.command("sleep 1; grep -qx 770 /tmp/typed", "Desktop keyboard input as UID 770")
         print(f"PASS: {media} showed graphical Steam setup before Desktop, without Internet access", flush=True)
     if media in ("BIOS", "UEFI"):
+        type_keys(work, "alpengleam-setup display > /tmp/size\n", reply)
+        console.command(f"sleep 1; grep -qx 1280x{height} /tmp/size", "Gamescope display size from Desktop")
         console.command("grep -qw alpenglow.live=1 /proc/cmdline "
                         "&& ! grep -q ' /state ' /proc/mounts", "live shell")
         print(f"PASS: {media} ISO opened an interactive desktop as UID 770", flush=True)
@@ -304,7 +305,7 @@ def main():
             try:
                 console = acceptance["Console"](proc, work / "serial.sock")
                 try:
-                    password = verify(console, work, desktop, media, screens, password)
+                    password = verify(console, work, desktop, media, screens, password, height)
                     if media != "install":
                         desktop["screendump"](work)
                         shutil.copyfile(work / "screen.ppm", screens / f"{media}.ppm")
@@ -333,7 +334,11 @@ def main():
                                          "/bin/busybox ifconfig eth0; /bin/busybox route -n; "
                                          "cat /etc/resolv.conf /proc/sys/net/ipv4/conf/all/rp_filter; "
                                          "grep -E 'wl_output.*mode|xdg_toplevel.*(full|configure)|create_buffer|wl_keyboard' "
-                                         "/tmp/wayland.log | tail -n 40; echo END-LOG")
+                                         "/tmp/wayland.log | tail -n 40; tail -n 20 /tmp/wayland.log; "
+                                         "for pid in $(/bin/busybox pidof cage lbreakouthd); do "
+                                         "for task in /proc/$pid/task/*; do echo $task; "
+                                         "grep -E '^(Name|State):' $task/status; cat $task/wchan; echo; "
+                                         "done; done; echo END-LOG")
                             console.expect(rb"\nSTART-LOG\r?\n", "fixture log start", 5)
                             log = console.expect(rb"\nEND-LOG\r?\n", "fixture log end", 10)
                             print(log.decode(errors="replace"))

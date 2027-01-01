@@ -115,7 +115,7 @@ def wait_for_steam(console, work, desktop, timeout):
     raise RuntimeError("No visible Steam gamepad interface before timeout")
 
 
-def verify(console, work, desktop, screens, password):
+def verify(console, work, desktop, screens, password, height):
     reply = desktop["qmp_reply"]
     console.expect(b"login:", "boot", 120, reject=b"Kernel panic")
     first = password is None
@@ -130,11 +130,16 @@ def verify(console, work, desktop, screens, password):
         console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof alpengleam-setup && "
                         "grep -q '^nameserver ' /etc/resolv.conf && break; sleep 1; done; "
                         "grep -q '^nameserver ' /etc/resolv.conf", "networked first boot")
-        visible_setup(console, work, desktop, ("Install Steam", "Desktop", "next boot"), 720)
+        visible_setup(console, work, desktop, ("Install Steam", "Desktop", "next boot"), height)
         Image.open(work / "screen.ppm").save(screens / "setup.png")
         print("PASS: first boot offered Steam installation on the new state disk")
         type_keys(work, "\n", reply)
     wait_for_steam(console, work, desktop, 1200 if first else 300)
+    # The outer window can fill the display while Steam still renders at 720p.
+    with Image.open(work / "screen.ppm") as frame:
+        if frame.size != (1280, height) or frame.getbbox() != (0, 0, 1280, height):
+            raise RuntimeError(f"Steam rendered {frame.getbbox()} on a {frame.size} display")
+    print(f"PASS: Game Mode filled the 1280×{height} display")
     if first:
         return password
     print("PASS: second boot returned to Steam without input in the graphical session")
@@ -190,22 +195,21 @@ def main():
     screens.mkdir(exist_ok=True)
     args = ["qemu-system-x86_64", "-accel", "kvm", "-cpu", "host", "-machine", "q35",
             "-m", "6144", "-smp", "4", "-nodefaults", "-no-reboot", "-display", "none", "-monitor", "none",
-            "-device", "virtio-gpu-pci,xres=1280,yres=720", "-device", "virtio-keyboard-pci",
-            "-device", "virtio-tablet-pci", "-nic", "user,model=e1000e,ipv6=off",
+            "-device", "virtio-keyboard-pci", "-device", "virtio-tablet-pci", "-nic", "user,model=e1000e,ipv6=off",
             "-serial", "unix:serial.sock,server=on,wait=off", "-qmp", "unix:qmp.sock,server=on,wait=off",
             "-drive", "file=../disk.qcow2,format=qcow2,if=virtio"]
     password = None
     with tempfile.TemporaryDirectory(dir="/tmp") as directory:
         shutil.copyfile(build / "alpengleam-x86_64.qcow2", Path(directory) / "disk.qcow2")
-        for boot in (1, 2):
-            print(f"Boot {boot}: starting KVM")
+        for boot, height in enumerate((800, 720), 1):
+            print(f"Boot {boot}: starting KVM at 1280×{height}")
             work = Path(directory) / str(boot)
             work.mkdir()
-            proc = subprocess.Popen(args, cwd=work)
+            proc = subprocess.Popen(args + ["-device", f"virtio-gpu-pci,xres=1280,yres={height}"], cwd=work)
             try:
                 console = acceptance["Console"](proc, work / "serial.sock")
                 try:
-                    password = verify(console, work, desktop, screens, password)
+                    password = verify(console, work, desktop, screens, password, height)
                     if boot == 1:
                         console.send("/bin/busybox sync; /bin/busybox reboot -f")
                         if proc.wait(timeout=120) != 0:

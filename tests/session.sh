@@ -4,7 +4,7 @@ set -eu
 tmp=$(mktemp -d /tmp/alpengleam.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 export XDG_RUNTIME_DIR="$tmp" WAYLAND_DISPLAY=wayland-test
-unset DISPLAY ALPENGLEAM_DESKTOP
+unset DISPLAY ALPENGLEAM_DESKTOP TEST_MODE
 mkdir "$tmp/bin"
 # Redirect only the device directory, without a production GPU check override.
 sed "s|/dev/dri/|$tmp/|g" "$(dirname "$0")/../bin/alpengleam" > "$tmp/session"
@@ -84,6 +84,12 @@ SH
 cat > "$tmp/bin/alpengleam-setup" <<'SH'
 #!/bin/sh
 set -eu
+if [ "$1" = display ]; then
+    test "$SDL_VIDEO_DRIVER" = wayland
+    test -n "${TEST_MODE-}" || exit 1
+    echo "$TEST_MODE"
+    exit 0
+fi
 echo "$1" >> "$XDG_RUNTIME_DIR/setup"
 if [ "$1" = install ] && [ -e "$XDG_RUNTIME_DIR/consent" ]; then
     : > "$XDG_RUNTIME_DIR/app"
@@ -95,10 +101,17 @@ SH
 cat > "$tmp/bin/gamescope" <<'SH'
 #!/bin/sh
 set -eu
-test "$1 $3 $4 $5" = '--backend --fullscreen --steam --'
+test "$1 $3" = '--backend --fullscreen'
 echo "$2" > "$XDG_RUNTIME_DIR/launched"
+shift 3
+if [ "$1" = -W ]; then
+    test "$3" = -H
+    echo "${2}x${4}" > "$XDG_RUNTIME_DIR/resolution"
+    shift 4
+fi
+test "$1 $2" = '--steam --'
 if [ -e "$XDG_RUNTIME_DIR/fail-start" ]; then exit 22; fi
-shift 5
+shift 2
 if [ -e "$XDG_RUNTIME_DIR/mask-result" ]; then "$@" || :; exit 0; fi
 exec "$@"
 SH
@@ -151,10 +164,12 @@ python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])'
 # even on a 2D QEMU GPU. Never report a shell as a successful Steam launch.
 rm "$tmp/app" "$tmp/runtime"
 touch "$tmp/consent"
-session
+(TEST_MODE=1280x800 session)
 test "$(head -1 "$tmp/setup")" = install
 test -f "$tmp/steam" && test -f "$tmp/supervised"
 grep -qx sdl "$tmp/launched"
+grep -qx 1280x800 "$tmp/resolution"
+rm "$tmp/resolution"
 rm "$tmp/consent" "$tmp/steam" "$tmp/setup" "$tmp/supervised" "$tmp/launched"
 rm -f "$tmp/desktop"
 session --check steam
@@ -168,9 +183,13 @@ touch "$tmp/drm"
 session --check
 test ! -e "$tmp/launched"
 test ! -e "$tmp/steam"
-session steam
+(TEST_MODE=1920x1080 session steam)
 test -f "$tmp/supervised"
 grep -qx wayland "$tmp/launched"
+grep -qx 1920x1080 "$tmp/resolution"
+rm "$tmp/resolution"
+session steam
+test ! -e "$tmp/resolution"
 test -f "$tmp/steam"
 test ! -e "$tmp/desktop"
 

@@ -217,6 +217,17 @@ static int run(enum screen screen)
 int main(int argc, char **argv)
 {
     if (argc != 2 || !getuid()) return ERROR;
+    if (!strcmp(argv[1], "display")) {
+        if (!SDL_Init(SDL_INIT_VIDEO)) goto error;
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetPrimaryDisplay());
+        if (!mode) goto error;
+        int width = (int)SDL_roundf(mode->w * mode->pixel_density);
+        int height = (int)SDL_roundf(mode->h * mode->pixel_density);
+        SDL_Quit();
+        if (width <= 0 || height <= 0) return ERROR;
+        printf("%dx%d\n", width, height);
+        return 0;
+    }
     enum screen screen;
     if (!strcmp(argv[1], "install")) screen = INSTALL;
     else if (!strcmp(argv[1], "retry")) screen = RETRY;

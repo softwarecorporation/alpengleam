@@ -64,10 +64,15 @@ launch_steam() {
     # status. Give this launch a private result file in the user's runtime dir.
     result=$(mktemp "${XDG_RUNTIME_DIR:?}/alpengleam.XXXXXXXX")
     trap 'rm -f "$result"' EXIT
+    # Fullscreen alone leaves the nested Steam display at Gamescope's 720p default.
+    set -- gamescope --backend "$backend" --fullscreen
+    if size=$(SDL_VIDEO_DRIVER=wayland alpengleam-setup display); then
+        set -- "$@" -W "${size%x*}" -H "${size#*x}"
+    fi
     # The Steam sandbox has its own /usr. Expose only the read-only selector for
     # clients which call steamos-session-select instead of the D-Bus method.
     # shellcheck disable=SC2016 # The child shell receives the file as $0 and Flatpak as "$@".
-    set -- gamescope --backend "$backend" --fullscreen --steam -- \
+    set -- "$@" --steam -- \
         /bin/sh -c '"$@"; rc=$?; printf "%s\n" "$rc" > "$0"; exit "$rc"' "$result" \
         flatpak --user run --filesystem=/opt/alpengleam:ro \
         --talk-name=com.steampowered.SteamOSManager1 \

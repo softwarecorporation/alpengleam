@@ -46,6 +46,8 @@ qemu-system-x86_64 -machine q35 -accel kvm -cpu host -m 6144 -smp 4 -nodefaults 
   -drive file=play.qcow2,if=virtio,format=qcow2
 ```
 
+For a 1280×800 handheld display, change `yres=720` to `yres=800`. Alpengleam reads the guest display size each time it starts Steam. The `-full-screen` option controls the QEMU window on the host.
+
 Press **Enter** to install, or **Esc** for Desktop. The installer also accepts a mouse or the gamepad's D-pad, **A**, and **B**. To cancel a download, press **Esc** once. Press it again to open Desktop. If the download fails, check your connection and free space, then choose **Retry**. The installer log is at `$XDG_RUNTIME_DIR/steam-setup.log`.
 
 For sound on a Linux host with PulseAudio or PipeWire's PulseAudio service, add `-audiodev pa,id=sound -device intel-hda -device hda-output,audiodev=sound`. Check `qemu-system-x86_64 -audiodev help` for the `pa` backend. This adds playback without exposing a microphone. Without a virtual sound card, Steam still opens, but the VM is silent.
@@ -88,7 +90,7 @@ After a UEFI boot from the QEMU disk, the test app runs Steam's 32-bit futex cal
 
 The test types into the new shell, checks the user ID, plays LBreakoutHD fullscreen, and checks a DHCP lease on an isolated virtual Ethernet adapter. It checks the recording from the emulated Intel HDA device for the tone and saves captures in `build/screens/`. The release excludes the test app, signing key, and game.
 
-The signed test app checks the switch protocol only. To test Valve's client, run `python3 -Bu tests/steam-client.py ../alpenglow` with KVM and internet access. This downloads Steam into a disposable copy of the disk and checks the gamepad interface before sign-in. After a reboot it checks that Steam opens without input, uses Steam's Power menu to switch to Desktop, and types `id -u` into the shell. It does not sign in or use your host Steam files.
+The signed test app checks the switch protocol only. To test Valve's client, run `python3 -Bu tests/steam-client.py ../alpenglow` with KVM and internet access. The test installs Steam on a disposable copy of the disk at 1280×800 and reboots at 1280×720. It checks that Game Mode fills both displays and starts automatically on the second boot. It then uses Steam's Power menu to switch to Desktop and types `id -u` into the shell. It does not sign in or use your host Steam files.
 
 To compare boot time, idle interrupts, and wake latency using the same guest, run `python3 ../alpenglow/scripts/bench-kernel.py build/vmlinuz build/initramfs.cpio.lz4 --graphics`. Add `--accel kvm` if you have access to `/dev/kvm`. Keep KVM and software emulation results separate.
 
