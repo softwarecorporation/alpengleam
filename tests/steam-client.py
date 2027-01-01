@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from qemu import qmp, type_keys, visible_setup
 
@@ -32,16 +32,48 @@ def screen(work, desktop):
 def menu_item(work, desktop, label):
     # Click only a recognized Steam menu item. Never advance onboarding or sign in.
     deadline = time.monotonic() + 30
+    previous = None
     while time.monotonic() < deadline:
         words = screen(work, desktop)
+        found = None
         for index, (word, x, y) in enumerate(words):
             if word != label.split()[0]:
                 continue
             item = words[index:index + len(label.split())]
             if " ".join(w for w, _, _ in item) == label and all(abs(yy - y) < 15 for _, _, yy in item):
-                return x, y
+                found = item[-1][1:]
+                break
+        if found and found == previous:
+            return found
+        previous = found
         time.sleep(1)
     raise RuntimeError(f"Steam menu did not show {label!r}")
+
+
+def desktop_confirmation(work, desktop, screens):
+    # Sparse OCR misses white text on a blue button. Read each line from the
+    # same frame, using the red channel for contrast. Never confirm by position.
+    def line(box):
+        red = frame.crop(box).getchannel("R")
+        text = ImageOps.invert(red).resize((4 * red.width, 4 * red.height)).point(lambda v: 255 if v > 100 else 0)
+        ImageOps.expand(text, 16, fill=255).save(work / "line.pgm")
+        return subprocess.check_output([
+            "tesseract", "line.pgm", "stdout", "-l", "eng", "--psm", "7",
+        ], cwd=work, text=True, timeout=5, stderr=subprocess.DEVNULL).strip().lower()
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        desktop["screendump"](work)
+        with Image.open(work / "screen.ppm") as frame:
+            if frame.size != (1280, 720):
+                raise RuntimeError("Unexpected Steam confirmation resolution")
+            if (line((350, 297, 580, 332)) == "switch to desktop" and
+                    line((350, 335, 520, 364)).rstrip("?") == "are you sure" and
+                    line((446, 385, 546, 414)) == "confirm" and line((730, 385, 840, 414)) == "cancel"):
+                frame.crop((340, 274, 940, 445)).save(screens / "confirm.png")
+                return 495, 399
+        time.sleep(1)
+    raise RuntimeError("Missing Switch to Desktop confirmation; no further input sent")
 
 
 def click(work, desktop, location):
@@ -70,10 +102,9 @@ def wait_for_steam(console, work, desktop, timeout):
             last = markers
         if any(label in markers for label in failures):
             raise RuntimeError("Steam installation or startup failed")
-        if ("language" in markers and "select" in markers) or ("sign in" in markers and
-                any(label in markers for label in ("qr code", "account name", "password", "menu"))):
+        if "sign in" in markers and any(label in markers for label in ("qr code", "account name", "password")):
             console.command("! /bin/busybox pidof foot && ! /bin/busybox pidof alpengleam-setup && "
-                            "/bin/busybox pidof steamwebhelper && "
+                            "/bin/busybox pidof gamescope && /bin/busybox pidof steamwebhelper && "
                             "for pid in $(/bin/busybox pidof steam); do "
                             "grep -Eq '^Uid:[[:space:]]+770[[:space:]]' /proc/$pid/status && "
                             "/bin/busybox tr '\\000' '\\n' < /proc/$pid/cmdline | grep -Fxq -- -gamepadui "
@@ -109,19 +140,26 @@ def verify(console, work, desktop, screens, password):
     print("PASS: second boot returned to Steam without input in the graphical session")
     qmp(work, [{"execute": "send-key", "arguments": {"keys": [{"type": "qcode", "data": key}
         for key in ("ctrl", "1")], "hold-time": 100}}], reply)
-    click(work, desktop, menu_item(work, desktop, "power"))
+    power = menu_item(work, desktop, "power")
+    if power[0] > 230:
+        raise RuntimeError("Power is not in the Steam sidebar")
+    click(work, desktop, power)
     switch = menu_item(work, desktop, "switch to desktop")
     # Keep only the menu, not any underlying login details or QR code.
     with Image.open(work / "screen.ppm") as frame:
-        frame.crop((max(0, switch[0] - 90), switch[1] - 22, switch[0] + 330, switch[1] + 22)).save(
-            screens / "switch.png")
+        if frame.size != (1280, 720) or not (590 < switch[0] < 650 and 395 < switch[1] < 425):
+            raise RuntimeError("Unexpected Power menu position")
+        frame.crop((480, 190, 800, 490)).save(screens / "switch.png")
     click(work, desktop, switch)
+    click(work, desktop, desktop_confirmation(work, desktop, screens))
     console.command("for i in $(/bin/busybox seq 1 60); do /bin/busybox pidof foot && break; sleep 1; done; "
-                    "test $(/bin/busybox pidof foot | wc -w) = 1 && ! /bin/busybox pidof steam && sleep 2",
+                    "test $(/bin/busybox pidof foot | wc -w) = 1 && ! /bin/busybox pidof steam && "
+                    "! /bin/busybox pidof steamwebhelper && ! /bin/busybox pidof gamescope && sleep 2",
                     "Switch to Desktop from Valve's menu")
-    type_keys(work, "id -u > /tmp/switched\n", reply)
+    type_keys(work, "id -u > /tmp/switched\nid -u\n", reply)
     console.command("sleep 1; grep -qx 770 /tmp/switched", "keyboard input in switched Desktop")
-    desktop["screendump"](work)
+    if not any(word == "770" and x < 100 for word, x, _ in screen(work, desktop)):
+        raise RuntimeError("No visible id -u output in the switched terminal")
     Image.open(work / "screen.ppm").save(screens / "desktop.png")
     print("PASS: Switch to Desktop stopped Steam and opened a working shell as UID 770")
 
