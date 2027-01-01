@@ -52,7 +52,7 @@ jobs:
           git -C ../alpenglow checkout --detach "$(jq -er '.["softwarecorporation/alpenglow"].sha' upstream.json)"
           git clone --depth 1 https://github.com/softwarecorporation/alpenglowed ../alpenglowed
           ALPENGLOW_EDITION=desktop GRAPHICS_BACKEND=hardware KERNEL_BUILD=1 BUILD_ONLY=1 sh ../alpenglow/scripts/boot-native.sh
-          WITH_FLATPAK=1 sh scripts/compose.sh ../alpenglow
+          sh scripts/compose.sh ../alpenglow
           sh scripts/live-iso.sh
       - name: Check desktop access without a state disk
         run: |
